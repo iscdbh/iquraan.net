@@ -9,6 +9,8 @@ let busy = false;
 let useLang = true;
 
 async function pickBackend() {
+  const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  if (mobile) return { device: 'wasm', dtype: 'q8' }; // الأخف والأضمن على الجوال (~100 ميغابايت)
   try {
     if (navigator.gpu) {
       const adapter = await navigator.gpu.requestAdapter();
@@ -61,7 +63,7 @@ onmessage = async ({ data }) => {
       }
       postMessage({ type: 'text', id: data.id, text: (out && out.text || '').trim() });
     } catch (e) {
-      postMessage({ type: 'text', id: data.id, text: '' });
+      postMessage({ type: 'text', id: data.id, text: '', error: String(e && e.message || e) });
     } finally {
       busy = false;
     }

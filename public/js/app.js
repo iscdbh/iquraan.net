@@ -164,6 +164,7 @@ function openRead(p) {
 
 /* ===================== الصوت ===================== */
 const status = (t) => { $('status').textContent = t; };
+const debug = (t) => { $('heard').textContent = t; };
 const SR = 16000;
 const MAX_SEC = 10;
 let stream = null, actx = null, proc = null, analyser = null;
@@ -171,6 +172,7 @@ let ring = new Float32Array(SR * MAX_SEC), ringLen = 0;
 let lastVoice = 0, noiseFloor = 0.004, listening = false, meterRAF = 0;
 let worker = null, modelReady = false, tickTimer = 0, reqId = 0, pending = false;
 let lostCount = 0;
+let lastRms = 0, device = '';
 let wakeLock = null;
 
 async function openMic(deviceId) {
@@ -193,7 +195,8 @@ async function openMic(deviceId) {
     for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
     const rms = Math.sqrt(sum / input.length);
     if (rms < noiseFloor * 3) noiseFloor = noiseFloor * 0.98 + rms * 0.02;
-    if (rms > Math.max(0.012, noiseFloor * 3)) lastVoice = performance.now();
+    if (rms > Math.max(0.004, noiseFloor * 2.5)) lastVoice = performance.now();
+    lastRms = rms;
     if (!listening) return;
     // تحويل إلى 16 كيلوهرتز
     const outLen = Math.floor(input.length / ratio);
@@ -286,15 +289,24 @@ function ensureModel() {
         $('model-bar').style.width = pct + '%';
         $('model-text').textContent = `${ar(pct)}٪ — ${ar(Math.round(data.loaded / 1e6))} من ${ar(Math.round(data.total / 1e6))} ميغابايت`;
       } else if (data.type === 'ready') {
-        modelReady = true; ov.hidden = true;
+        modelReady = true; ov.hidden = true; device = data.device;
+        debug('المحرك جاهز (' + (device === 'webgpu' ? 'معالج الرسوميات' : 'المعالج') + ')');
         worker.onmessage = onWorkerMessage;
         resolve();
       } else if (data.type === 'error') {
         ov.hidden = true;
         status('تعذر تحميل محرك التعرف. تأكد من الاتصال بالإنترنت ثم حاول مرة أخرى.');
+        debug('خطأ: ' + data.message);
         worker.terminate(); worker = null;
         resolve();
       }
+    };
+    worker.onerror = (e) => {
+      ov.hidden = true;
+      status('توقف محرك التعرف بشكل غير متوقع. حدّث الصفحة وحاول مرة أخرى.');
+      debug('خطأ في المحرك: ' + (e.message || 'غير معروف'));
+      worker = null; modelReady = false;
+      resolve();
     };
     worker.postMessage({ type: 'load' });
   });
@@ -327,7 +339,7 @@ document.addEventListener('visibilitychange', async () => {
 function tick() {
   if (!listening || pending || !modelReady) return;
   const silentFor = performance.now() - lastVoice;
-  if (silentFor > 2500) { ringLen = 0; return; }   // صمت: نبدأ مقطعاً جديداً
+  if (silentFor > 4000) { ringLen = 0; debug('صمت… بانتظار التلاوة'); return; }   // صمت طويل: نبدأ مقطعاً جديداً
   if (ringLen < SR * 1.5) return;
   const secs = current < 0 ? MAX_SEC : 7;
   const len = Math.min(ringLen, SR * secs);
@@ -341,6 +353,7 @@ function onWorkerMessage({ data }) {
   if (data.type !== 'text') return;
   pending = false;
   if (!listening) return;
+  debug(data.error ? 'خطأ: ' + data.error : (data.text ? 'يسمع: ' + data.text.split(/\s+/).slice(-12).join(' ') : 'لم يتعرف على كلام في المقطع'));
   const heard = tokenize(data.text);
   if (heard.length < 2) return;
 
