@@ -267,14 +267,69 @@ $('mic').addEventListener('click', async () => {
   await listMics();
   runMeter();
   const dlg = $('mic-dialog');
+  dlg.returnValue = '';
   dlg.showModal();
-  dlg.onclose = async () => {
+  dlg.onclose = () => {
     cancelAnimationFrame(meterRAF);
-    if (dlg.returnValue !== 'ok') { stream?.getTracks().forEach((t) => t.stop()); stream = null; return; }
-    await ensureModel();
-    if (modelReady) startListening();
+    if (dlg.returnValue !== 'ok') { stream?.getTracks().forEach((t) => t.stop()); stream = null; }
   };
 });
+
+// يجب أن يبدأ التعرف مباشرة من ضغطة الزر (شرط في سفاري)
+$('mic-start').addEventListener('click', async (e) => {
+  e.preventDefault();
+  const dlg = $('mic-dialog');
+  dlg.close('ok');
+  cancelAnimationFrame(meterRAF);
+  if (SpeechRec) { startLive(); return; }
+  await ensureModel();
+  if (modelReady) startListening();
+});
+
+/* ===== التعرف اللحظي: كلمة بكلمة أثناء النطق ===== */
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, liveQueued = '', liveRAF = 0, liveRestarts = 0;
+
+async function startLive() {
+  // نغلق ميكروفون الاختبار حتى يتسلم محرك التعرف الصوت
+  stream?.getTracks().forEach((t) => t.stop()); stream = null;
+  listening = true; lostCount = 0; liveRestarts = 0;
+  $('mic').classList.add('on');
+  status(current < 0 ? 'ابدأ التلاوة من أي موضع… سيفتح المصحف على الصفحة تلقائياً' : 'نستمع…');
+  debug('');
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* */ }
+  openRec();
+}
+
+function openRec() {
+  rec = new SpeechRec();
+  rec.lang = 'ar-SA';
+  rec.continuous = true;
+  rec.interimResults = true; // النتائج تصل أثناء النطق، قبل اكتمال الجملة
+  rec.maxAlternatives = 1;
+  rec.onresult = (e) => {
+    let t = '';
+    for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript + ' ';
+    // نجمع التحديثات المتلاحقة ونعالجها مرة واحدة في كل إطار عرض
+    liveQueued = t;
+    if (!liveRAF) liveRAF = requestAnimationFrame(() => { liveRAF = 0; handleHeard(liveQueued); });
+  };
+  rec.onerror = (e) => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+      stopListening();
+      status('لم يُسمح بالتعرف على الكلام. فعّل «الإملاء» (Dictation) من إعدادات الجهاز، واسمح للموقع باستخدام الميكروفون.');
+    } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
+      debug('تنبيه: ' + e.error);
+    }
+  };
+  rec.onend = () => {
+    // سفاري يوقف الاستماع بعد فترة؛ نعيد تشغيله فوراً ما دام القارئ لم يوقفه
+    if (!listening) return;
+    if (++liveRestarts > 200) { stopListening(); return; }
+    setTimeout(() => { if (listening) { try { openRec(); } catch { /* */ } } }, 120);
+  };
+  try { rec.start(); } catch (err) { debug('تنبيه: ' + err.message); }
+}
 
 function ensureModel() {
   if (modelReady) return Promise.resolve();
@@ -322,6 +377,7 @@ async function startListening() {
 
 function stopListening() {
   listening = false;
+  if (rec) { rec.onend = null; try { rec.abort(); } catch { /* */ } rec = null; }
   clearInterval(tickTimer);
   $('mic').classList.remove('on');
   stream?.getTracks().forEach((t) => t.stop()); stream = null;
@@ -353,8 +409,14 @@ function onWorkerMessage({ data }) {
   if (data.type !== 'text') return;
   pending = false;
   if (!listening) return;
-  debug(data.error ? 'خطأ: ' + data.error : (data.text ? 'يسمع: ' + data.text.split(/\s+/).slice(-12).join(' ') : 'لم يتعرف على كلام في المقطع'));
-  const heard = tokenize(data.text);
+  if (data.error) { debug('خطأ: ' + data.error); return; }
+  handleHeard(data.text);
+}
+
+function handleHeard(text) {
+  if (!listening) return;
+  debug(text.trim() ? 'يسمع: ' + text.trim().split(/\s+/).slice(-10).join(' ') : '');
+  const heard = tokenize(text);
   if (heard.length < 2) return;
 
   if (current < 0) {

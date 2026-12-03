@@ -108,7 +108,7 @@ export class Quran {
       cur[0] = GAP * i;
       for (let j = 1; j <= m; j++) {
         const sim = similarity(heard[i - 1], W[start + j - 1]);
-        const match = prev[j - 1] + (sim >= 0.6 ? sim : sim - 1);
+        const match = prev[j - 1] + (sim >= 0.6 ? sim : (sim - 1) * 0.6);
         cur[j] = Math.max(match, prev[j] + GAP, cur[j - 1] + GAP);
       }
       [prev, cur] = [cur, prev];
@@ -123,7 +123,7 @@ export class Quran {
   locate(heard) {
     const toks = stripOpenings(heard);
     if (toks.length < 3) return null;
-    const probe = toks.slice(0, 8);
+    const probe = toks.slice(-10); // آخر ما سمعناه: يتحدد الموضع الحالي مباشرة
     const candidates = new Map();
     probe.forEach((t, k) => {
       const hits = this.index.get(t.s);
@@ -137,20 +137,16 @@ export class Quran {
       .filter(([, c]) => c >= 2)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 60);
-    let best = null, second = -Infinity;
-    for (const [start] of ranked) {
-      const r = this.alignForward(probe, Math.max(0, start - 2), probe.length + 6);
-      if (!best || r.score > best.score) { if (best) second = best.score; best = { ...r, start }; }
-      else if (r.score > second) second = r.score;
-    }
+    const results = ranked.map(([start]) => this.alignForward(probe, Math.max(0, start - 2), probe.length + 6));
+    let best = null;
+    for (const r of results) if (!best || r.score > best.score) best = r;
     if (!best) return null;
-    const needed = probe.length * 0.6;
-    if (best.score < needed) return null;
-    // آيات متكررة: لا نحسم إلا بفارق واضح
-    if (best.score - second < 0.5 && toks.length < 8) return { ambiguous: true };
-    // نكمل المحاذاة بباقي المسموع لنعرف أين وصل القارئ الآن
-    const full = this.alignForward(toks, best.start, toks.length + 10);
-    return { end: full.score > 0 ? full.end : best.end };
+    if (best.score < probe.length * 0.45) return null;
+    // آيات متكررة: نقارن بأفضل موضع آخر بعيد عنه، ولا نحسم إلا بفارق واضح
+    let second = -Infinity;
+    for (const r of results) if (Math.abs(r.end - best.end) > 5 && r.score > second) second = r.score;
+    if (best.score - second < 1) return { ambiguous: true };
+    return { end: best.end };
   }
 
   // تتبع القارئ حول موضعه الحالي
@@ -161,11 +157,10 @@ export class Quran {
     let best = null;
     // نجرب نقاط بداية حول الموضع الحالي
     for (let s = from; s <= pos + 6 && s < this.words.length; s++) {
-      if (similarity(tail[0], this.words[s]) < 0.5 && similarity(tail[1], this.words[s]) < 0.5) continue;
       const r = this.alignForward(tail, s, tail.length + 6);
       if (!best || r.score > best.score) best = r;
     }
-    if (!best || best.score < tail.length * 0.45) return null;
+    if (!best || best.score < tail.length * 0.4) return null;
     return { end: best.end };
   }
 }
