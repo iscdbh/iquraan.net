@@ -1,0 +1,377 @@
+import { Quran, tokenize } from './quran.js';
+
+const $ = (id) => document.getElementById(id);
+const PROFILE_KEY = 'iquraan.profile';
+const PAGE_KEY = 'iquraan.lastPage';
+
+/* ===================== الدول ===================== */
+const GULF = ['BH', 'SA', 'AE', 'KW', 'QA', 'OM'];
+const ALL_REGIONS = ('AD AE AF AG AL AM AO AR AT AU AZ BA BB BD BE BF BG BH BI BJ BN BO BR BS BT BW BY BZ CA CD CF CG CH CI CL CM CN CO CR CU CV CY CZ DE DJ DK DM DO DZ EC EE EG ER ES ET FI FJ FM FR GA GB GD GE GH GM GN GQ GR GT GW GY HK HN HR HT HU ID IE IN IQ IR IS IT JM JO JP KE KG KH KI KM KN KP KR KW KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MG MH MK ML MM MN MR MT MU MV MW MX MY MZ NA NE NG NI NL NO NP NR NZ OM PA PE PG PH PK PL PS PT PW PY QA RO RS RU RW SA SB SC SD SE SG SI SK SL SM SN SO SR SS ST SV SY SZ TD TG TH TJ TL TM TN TO TR TT TV TW TZ UA UG US UY UZ VA VC VE VN VU WS XK YE ZA ZM ZW').split(' ');
+
+const regionNames = (() => {
+  try { return new Intl.DisplayNames(['ar'], { type: 'region' }); } catch { return null; }
+})();
+const countryName = (code) => code === 'OTHER' ? 'أخرى' : (regionNames ? regionNames.of(code) : code);
+
+function fillCountries(select, selected) {
+  select.innerHTML = '';
+  const add = (parent, code) => {
+    const o = document.createElement('option');
+    o.value = code; o.textContent = countryName(code);
+    parent.appendChild(o);
+  };
+  const g1 = document.createElement('optgroup'); g1.label = 'دول الخليج العربي';
+  GULF.forEach((c) => add(g1, c));
+  const g2 = document.createElement('optgroup'); g2.label = 'دول العالم';
+  ALL_REGIONS.filter((c) => !GULF.includes(c))
+    .sort((a, b) => countryName(a).localeCompare(countryName(b), 'ar'))
+    .forEach((c) => add(g2, c));
+  const g3 = document.createElement('optgroup'); g3.label = '—';
+  add(g3, 'OTHER');
+  select.append(g1, g2, g3);
+  if (selected) select.value = selected;
+}
+
+async function detectCountry() {
+  try {
+    const r = await fetch('/api/country', { cache: 'no-store' });
+    if (!r.ok) return null;
+    const { country } = await r.json();
+    return country && ALL_REGIONS.includes(country) ? country : null;
+  } catch { return null; }
+}
+
+/* ===================== الشاشات ===================== */
+function show(id) {
+  document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === id));
+}
+
+function getProfile() {
+  try { return JSON.parse(localStorage.getItem(PROFILE_KEY)); } catch { return null; }
+}
+function saveProfile(p) {
+  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(p)); } catch { /* تصفح خاص */ }
+}
+
+async function openSetup(existing) {
+  show('screen-setup');
+  const sel = $('country');
+  $('majlis').value = existing?.majlis || '';
+  fillCountries(sel, existing?.country || 'BH');
+  if (!existing?.country) {
+    $('country-hint').textContent = 'جارٍ تحديد دولتك…';
+    const c = await detectCountry();
+    if (c) { sel.value = c; $('country-hint').textContent = 'حُددت الدولة تلقائياً، ويمكنك تغييرها'; }
+    else $('country-hint').textContent = '';
+  }
+}
+
+$('setup-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const majlis = $('majlis').value.trim();
+  if (!majlis) return;
+  const p = { majlis, country: $('country').value };
+  saveProfile(p);
+  openRead(p);
+});
+
+function openConfirm(p) {
+  show('screen-confirm');
+  $('confirm-majlis').textContent = p.majlis;
+  $('confirm-country').textContent = countryName(p.country);
+}
+$('confirm-go').addEventListener('click', () => openRead(getProfile()));
+$('confirm-edit').addEventListener('click', () => openSetup(getProfile()));
+
+/* ===================== المصحف ===================== */
+let quran = null;
+let shownPage = 0;
+let current = -1;           // موضع الكلمة الحالية في القرآن
+const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+const ar = (n) => String(n).replace(/\d/g, (d) => ARABIC_DIGITS[d]);
+
+function renderPage(p) {
+  p = Math.max(1, Math.min(604, p));
+  shownPage = p;
+  try { localStorage.setItem(PAGE_KEY, p); } catch { /* */ }
+  const el = $('page');
+  const frag = document.createDocumentFragment();
+  for (const vi of quran.pageVerses[p]) {
+    const v = quran.verses[vi];
+    if (v.a === 1) {
+      const h = document.createElement('span');
+      h.className = 'surah-head';
+      h.textContent = 'سورة ' + quran.surahName(v.s);
+      frag.appendChild(h);
+      if (v.s !== 1 && v.s !== 9) {
+        const b = document.createElement('span');
+        b.className = 'basmala';
+        b.textContent = 'بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ';
+        frag.appendChild(b);
+      }
+    }
+    for (let i = v.first; i <= v.last; i++) {
+      const w = document.createElement('span');
+      w.className = 'w';
+      w.dataset.i = i;
+      w.textContent = quran.words[i].text;
+      frag.appendChild(w);
+      frag.appendChild(document.createTextNode(' '));
+    }
+    const n = document.createElement('span');
+    n.className = 'ayah-no';
+    n.textContent = '﴿' + ar(v.a) + '﴾';
+    frag.appendChild(n);
+    frag.appendChild(document.createTextNode(' '));
+  }
+  el.replaceChildren(frag);
+  const first = quran.verses[quran.pageVerses[p][0]];
+  $('meta-surah').textContent = 'سورة ' + quran.surahName(first.s);
+  $('meta-juz').textContent = 'الجزء ' + ar(first.juz);
+  $('page-no').textContent = ar(p);
+  highlight();
+}
+
+function highlight() {
+  const old = document.querySelector('.w.cur');
+  if (old) old.classList.remove('cur');
+  if (current < 0) return;
+  const el = document.querySelector(`.w[data-i="${current}"]`);
+  if (el) {
+    el.classList.add('cur');
+    const r = el.getBoundingClientRect();
+    if (r.top < 70 || r.bottom > innerHeight - 140) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+}
+
+function moveTo(i) {
+  current = i;
+  const p = quran.words[i].page;
+  if (p !== shownPage) { renderPage(p); window.scrollTo({ top: 0 }); }
+  highlight();
+}
+
+$('next-page').addEventListener('click', () => { renderPage(shownPage + 1); window.scrollTo({ top: 0 }); });
+$('prev-page').addEventListener('click', () => { renderPage(shownPage - 1); window.scrollTo({ top: 0 }); });
+
+function openRead(p) {
+  show('screen-read');
+  $('live-name').textContent = p.majlis;
+  let last = 1;
+  try { last = parseInt(localStorage.getItem(PAGE_KEY), 10) || 1; } catch { /* */ }
+  renderPage(last);
+}
+
+/* ===================== الصوت ===================== */
+const status = (t) => { $('status').textContent = t; };
+const SR = 16000;
+const MAX_SEC = 10;
+let stream = null, actx = null, proc = null, analyser = null;
+let ring = new Float32Array(SR * MAX_SEC), ringLen = 0;
+let lastVoice = 0, noiseFloor = 0.004, listening = false, meterRAF = 0;
+let worker = null, modelReady = false, tickTimer = 0, reqId = 0, pending = false;
+let lostCount = 0;
+let wakeLock = null;
+
+async function openMic(deviceId) {
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({
+    audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, noiseSuppression: true, autoGainControl: true },
+  });
+  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+  if (actx.state === 'suspended') await actx.resume();
+  if (proc) proc.disconnect();
+  const src = actx.createMediaStreamSource(stream);
+  analyser = actx.createAnalyser();
+  analyser.fftSize = 1024;
+  proc = actx.createScriptProcessor(4096, 1, 1);
+  const ratio = actx.sampleRate / SR;
+  proc.onaudioprocess = (e) => {
+    const input = e.inputBuffer.getChannelData(0);
+    // قياس مستوى الصوت لاكتشاف الكلام
+    let sum = 0;
+    for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+    const rms = Math.sqrt(sum / input.length);
+    if (rms < noiseFloor * 3) noiseFloor = noiseFloor * 0.98 + rms * 0.02;
+    if (rms > Math.max(0.012, noiseFloor * 3)) lastVoice = performance.now();
+    if (!listening) return;
+    // تحويل إلى 16 كيلوهرتز
+    const outLen = Math.floor(input.length / ratio);
+    const out = new Float32Array(outLen);
+    for (let i = 0; i < outLen; i++) out[i] = input[Math.floor(i * ratio)];
+    pushAudio(out);
+  };
+  src.connect(analyser);
+  src.connect(proc);
+  proc.connect(actx.destination);
+}
+
+function pushAudio(chunk) {
+  if (ringLen + chunk.length > ring.length) {
+    const drop = ringLen + chunk.length - ring.length;
+    ring.copyWithin(0, drop, ringLen);
+    ringLen -= drop;
+  }
+  ring.set(chunk, ringLen);
+  ringLen += chunk.length;
+}
+
+async function listMics() {
+  const sel = $('mic-select');
+  try {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+    if (devs.length > 1) {
+      sel.innerHTML = '';
+      devs.forEach((d, i) => {
+        const o = document.createElement('option');
+        o.value = d.deviceId; o.textContent = d.label || `ميكروفون ${i + 1}`;
+        sel.appendChild(o);
+      });
+      const cur = stream?.getAudioTracks()[0]?.getSettings().deviceId;
+      if (cur) sel.value = cur;
+      sel.hidden = false; $('mic-select-label').hidden = false;
+    }
+    const label = (stream?.getAudioTracks()[0]?.label || '').toLowerCase();
+    const builtIn = /built-in|internal|iphone|default|مدمج/.test(label) && devs.length > 1;
+    $('meter-hint').textContent = builtIn ? 'تنبيه: يبدو أن الصوت يأتي من ميكروفون الجهاز الداخلي.' : '';
+  } catch { /* */ }
+}
+$('mic-select').addEventListener('change', async (e) => { await openMic(e.target.value); listMics(); });
+
+function runMeter() {
+  const buf = new Uint8Array(analyser.fftSize);
+  const loop = () => {
+    analyser.getByteTimeDomainData(buf);
+    let peak = 0;
+    for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+    $('meter-bar').style.width = Math.min(100, peak / 0.6) + '%';
+    meterRAF = requestAnimationFrame(loop);
+  };
+  loop();
+}
+
+$('mic').addEventListener('click', async () => {
+  if (listening) { stopListening(); return; }
+  // iOS: يجب إنشاء سياق الصوت مباشرة عند الضغط
+  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+  actx.resume();
+  try {
+    await openMic();
+  } catch {
+    status('لم نتمكن من الوصول إلى الميكروفون. اسمح للموقع باستخدامه من إعدادات المتصفح.');
+    return;
+  }
+  await listMics();
+  runMeter();
+  const dlg = $('mic-dialog');
+  dlg.showModal();
+  dlg.onclose = async () => {
+    cancelAnimationFrame(meterRAF);
+    if (dlg.returnValue !== 'ok') { stream?.getTracks().forEach((t) => t.stop()); stream = null; return; }
+    await ensureModel();
+    if (modelReady) startListening();
+  };
+});
+
+function ensureModel() {
+  if (modelReady) return Promise.resolve();
+  return new Promise((resolve) => {
+    if (!worker) worker = new Worker('js/asr-worker.js', { type: 'module' });
+    const ov = $('model-overlay');
+    ov.hidden = false;
+    $('model-text').textContent = 'جارٍ التحميل…';
+    worker.onmessage = ({ data }) => {
+      if (data.type === 'progress' && data.total) {
+        const pct = Math.round((data.loaded / data.total) * 100);
+        $('model-bar').style.width = pct + '%';
+        $('model-text').textContent = `${ar(pct)}٪ — ${ar(Math.round(data.loaded / 1e6))} من ${ar(Math.round(data.total / 1e6))} ميغابايت`;
+      } else if (data.type === 'ready') {
+        modelReady = true; ov.hidden = true;
+        worker.onmessage = onWorkerMessage;
+        resolve();
+      } else if (data.type === 'error') {
+        ov.hidden = true;
+        status('تعذر تحميل محرك التعرف. تأكد من الاتصال بالإنترنت ثم حاول مرة أخرى.');
+        worker.terminate(); worker = null;
+        resolve();
+      }
+    };
+    worker.postMessage({ type: 'load' });
+  });
+}
+
+async function startListening() {
+  listening = true; ringLen = 0; lostCount = 0;
+  $('mic').classList.add('on');
+  status(current < 0 ? 'ابدأ التلاوة من أي موضع… سيفتح المصحف على الصفحة تلقائياً' : 'نستمع…');
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* */ }
+  tickTimer = setInterval(tick, 900);
+}
+
+function stopListening() {
+  listening = false;
+  clearInterval(tickTimer);
+  $('mic').classList.remove('on');
+  stream?.getTracks().forEach((t) => t.stop()); stream = null;
+  try { wakeLock?.release(); } catch { /* */ }
+  wakeLock = null;
+  status('توقف الاستماع. اضغط الميكروفون للمتابعة');
+}
+
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && listening) {
+    try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* */ }
+  }
+});
+
+function tick() {
+  if (!listening || pending || !modelReady) return;
+  const silentFor = performance.now() - lastVoice;
+  if (silentFor > 2500) { ringLen = 0; return; }   // صمت: نبدأ مقطعاً جديداً
+  if (ringLen < SR * 1.5) return;
+  const secs = current < 0 ? MAX_SEC : 7;
+  const len = Math.min(ringLen, SR * secs);
+  const audio = ring.slice(ringLen - len, ringLen);
+  pending = true;
+  worker.postMessage({ type: 'transcribe', id: ++reqId, audio }, [audio.buffer]);
+  setTimeout(() => { pending = false; }, 8000); // أمان إن لم يصل رد
+}
+
+function onWorkerMessage({ data }) {
+  if (data.type !== 'text') return;
+  pending = false;
+  if (!listening) return;
+  const heard = tokenize(data.text);
+  if (heard.length < 2) return;
+
+  if (current < 0) {
+    const r = quran.locate(heard);
+    if (r?.ambiguous) { status('هذه الآية تتكرر في أكثر من موضع… تابع القراءة'); return; }
+    if (r) { lostCount = 0; moveTo(r.end); status('نتابع معكم…'); }
+    else status('نستمع… تابع القراءة');
+    return;
+  }
+  const r = quran.track(heard, current);
+  if (r) {
+    lostCount = 0;
+    if (r.end !== current) moveTo(r.end);
+    return;
+  }
+  // فقدنا الموضع: ربما انتقل القارئ إلى موضع آخر
+  if (++lostCount >= 3) {
+    const g = quran.locate(heard);
+    if (g && !g.ambiguous) { lostCount = 0; moveTo(g.end); }
+  }
+}
+
+/* ===================== البداية ===================== */
+(async function init() {
+  try {
+    quran = await Quran.load();
+  } catch {
+    document.querySelector('#screen-loading p').textContent = 'تعذر تحميل المصحف. حدّث الصفحة.';
+    return;
+  }
+  const p = getProfile();
+  if (p?.majlis) openConfirm(p); else openSetup(null);
+})();
