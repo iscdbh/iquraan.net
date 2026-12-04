@@ -99,7 +99,7 @@ function renderPage(p) {
   p = Math.max(1, Math.min(604, p));
   shownPage = p;
   try { localStorage.setItem(PAGE_KEY, p); } catch { /* */ }
-  const first = renderMushafPage($('page'), quran, p, wrong);
+  const first = renderMushafPage($('page'), quran, p, markErrors ? wrong : null);
   $('meta-surah').textContent = 'سورة ' + quran.surahName(first.s);
   $('meta-juz').textContent = 'الجزء ' + ar(first.juz);
   $('page-no').textContent = ar(p);
@@ -111,10 +111,13 @@ function highlight() {
   markCurrent($('page'), current, true, present ? [innerHeight * 0.15, innerHeight * 0.3] : [70, 140]);
 }
 
-function setWrong(i, on) {
-  if (on) wrong.add(i); else wrong.delete(i);
+const errorInfo = new Map(); // موضع الكلمة ← نوع الخطأ وما سُمع
+function setWrong(i, on, info) {
+  if (on) { wrong.add(i); errorInfo.set(i, { type: 'كلمة متجاوزة', ...(errorInfo.get(i) || {}), ...(info || {}), t: Date.now() }); }
+  else { wrong.delete(i); errorInfo.delete(i); }
+  paintErrorCount();
   const el = document.querySelector(`.w[data-i="${i}"]`);
-  if (el) el.classList.toggle('wrong', on);
+  if (el) el.classList.toggle('wrong', on && markErrors);
 }
 
 // بعد أن يتجاوز القارئ الكلمة بثلاث كلمات، إن لم نسمعها صحيحة تتحول للأحمر
@@ -402,7 +405,7 @@ function onTilawaEvent(e) {
             for (const k of pendingSkip.words) {
               const W = pron.words[k];
               const di = quran.wordAt({ surah: W.s, ayah: W.a, word: W.w });
-              if (di >= 0 && markErrors) { setWrong(di, true); (window.__iqFlags ||= []).push(`skip ${W.a}:${W.w}`); }
+              if (di >= 0) setWrong(di, true, { type: 'كلمة متجاوزة' });
             }
             pendingSkip = null;
           }
@@ -421,8 +424,7 @@ function onTilawaEvent(e) {
         const W = pron.words[r.g];
         const di = quran.wordAt({ surah: W.s, ayah: W.a, word: W.w });
         if (di < 0) continue;
-        if (r.flag) (window.__iqFlags ||= []).push(`pron ${W.a}:${W.w} heard ${r.heard} at lock ${w.word.ayah}:${w.word.word}`);
-        if (r.flag && markErrors) setWrong(di, true);
+        if (r.flag) setWrong(di, true, { type: 'خطأ في النطق', heard: phonemesToArabic(r.heard) });
         else if (r.cleared) setWrong(di, false);
       }
     }
@@ -435,7 +437,7 @@ function onTilawaEvent(e) {
     // (إذا قفز المتتبع بعيداً فالتأكيد كان من تثبيت خاطئ، فنتجاهله). ونزيله إن صححه القارئ.
     if (e.state === 'confirmed' || (e.state === 'suspected' && e.due)) {
       const g = pron ? pron.index(e.location) : -1;
-      checkerQueue.set(e.id, { loc: e.location, g });
+      checkerQueue.set(e.id, { loc: e.location, g, cls: e.errorClass });
       if (!pron) commitChecker(e.id);
     } else if (e.state === 'resolved' || e.state === 'uncertain') {
       checkerQueue.delete(e.id);
@@ -445,6 +447,7 @@ function onTilawaEvent(e) {
   }
 }
 
+const CHECKER_LABEL = { wrong_word: 'كلمة خاطئة', omitted_word: 'كلمة ناقصة', added_word: 'زيادة كلمة', skipped_passage: 'مقطع متجاوز' };
 const checkerQueue = new Map();
 function commitChecker(id) {
   const q = checkerQueue.get(id);
@@ -452,7 +455,7 @@ function commitChecker(id) {
   const i = quran.wordAt(q.loc);
   if (i < 0) return;
   shownErrors.set(id, i);
-  if (markErrors) setWrong(i, true);
+  setWrong(i, true, { type: CHECKER_LABEL[q.cls] || 'خطأ' });
 }
 // يُستدعى مع كل تثبيت موضع جديد
 function reviewChecker(g) {
@@ -460,6 +463,173 @@ function reviewChecker(g) {
     if (q.g < 0) { commitChecker(id); continue; }
     if (Math.abs(g - q.g) > 12) checkerQueue.delete(id);       // قفزة بعيدة: تأكيد غير موثوق
     else if (g >= q.g + 2 && lockStreak >= 2) commitChecker(id); // القارئ استمر بعد الكلمة
+  }
+}
+
+/* ===== التعرف اللحظي: كلمة بكلمة أثناء النطق ===== */
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, liveQueued = '', liveRAF = 0, liveRestarts = 0;
+
+async function startLive() {
+  // نغلق ميكروفون الاختبار حتى يتسلم محرك التعرف الصوت
+  stream?.getTracks().forEach((t) => t.stop()); stream = null;
+  listening = true; lostCount = 0; liveRestarts = 0;
+  document.body.classList.add('listening');
+  $('mic').classList.add('on');
+  status(current < 0 ? 'ابدأ التلاوة من أي موضع… سيفتح المصحف على الصفحة تلقائياً' : 'نستمع…');
+  debug('');
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* */ }
+  openRec();
+}
+
+function openRec() {
+  rec = new SpeechRec();
+  rec.lang = 'ar-SA';
+  rec.continuous = true;
+  rec.interimResults = true; // النتائج تصل أثناء النطق، قبل اكتمال الجملة
+  rec.maxAlternatives = 1;
+  rec.onresult = (e) => {
+    let t = '';
+    for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript + ' ';
+    // نجمع التحديثات المتلاحقة ونعالجها مرة واحدة في كل إطار عرض
+    liveQueued = t;
+    if (!liveRAF) liveRAF = requestAnimationFrame(() => { liveRAF = 0; handleHeard(liveQueued); });
+  };
+  rec.onerror = (e) => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+      stopListening();
+      status('لم يُسمح بالتعرف على الكلام. فعّل «الإملاء» (Dictation) من إعدادات الجهاز، واسمح للموقع باستخدام الميكروفون.');
+    } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
+      debug('تنبيه: ' + e.error);
+    }
+  };
+  rec.onend = () => {
+    // سفاري يوقف الاستماع بعد فترة؛ نعيد تشغيله فوراً ما دام القارئ لم يوقفه
+    if (!listening) return;
+    if (++liveRestarts > 200) { stopListening(); return; }
+    setTimeout(() => { if (listening) { try { openRec(); } catch { /* */ } } }, 120);
+  };
+  try { rec.start(); } catch (err) { debug('تنبيه: ' + err.message); }
+}
+
+function ensureModel() {
+  if (modelReady) return Promise.resolve();
+  return new Promise((resolve) => {
+    if (!worker) worker = new Worker('js/asr-worker.js', { type: 'module' });
+    const ov = $('model-overlay');
+    ov.hidden = false;
+    $('model-text').textContent = 'جارٍ التحميل…';
+    worker.onmessage = ({ data }) => {
+      if (data.type === 'progress' && data.total) {
+        const pct = Math.round((data.loaded / data.total) * 100);
+        $('model-bar').style.width = pct + '%';
+        $('model-text').textContent = `${ar(pct)}٪ — ${ar(Math.round(data.loaded / 1e6))} من ${ar(Math.round(data.total / 1e6))} ميغابايت`;
+      } else if (data.type === 'ready') {
+        modelReady = true; ov.hidden = true; device = data.device;
+        debug('المحرك جاهز (' + (device === 'webgpu' ? 'معالج الرسوميات' : 'المعالج') + ')');
+        worker.onmessage = onWorkerMessage;
+        resolve();
+      } else if (data.type === 'error') {
+        ov.hidden = true;
+        status('تعذر تحميل محرك التعرف. تأكد من الاتصال بالإنترنت ثم حاول مرة أخرى.');
+        debug('خطأ: ' + data.message);
+        worker.terminate(); worker = null;
+        resolve();
+      }
+    };
+    worker.onerror = (e) => {
+      ov.hidden = true;
+      status('توقف محرك التعرف بشكل غير متوقع. حدّث الصفحة وحاول مرة أخرى.');
+      debug('خطأ في المحرك: ' + (e.message || 'غير معروف'));
+      worker = null; modelReady = false;
+      resolve();
+    };
+    worker.postMessage({ type: 'load' });
+  });
+}
+
+async function startListening() {
+  listening = true; ringLen = 0; lostCount = 0;
+  document.body.classList.add('listening');
+  $('mic').classList.add('on');
+  status(current < 0 ? 'ابدأ التلاوة من أي موضع… سيفتح المصحف على الصفحة تلقائياً' : 'نستمع…');
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* */ }
+  tickTimer = setInterval(tick, 900);
+}
+
+function stopListening() {
+  listening = false;
+  clearInterval(evTimer);
+  if (tMic) {
+    const m = tMic, sess = tSession; tMic = null; tSession = null;
+    m.stop().then(() => { if (devMode) exportDev(sess); }).catch(() => {});
+  }
+  document.body.classList.remove('listening');
+  if (rec) { rec.onend = null; try { rec.abort(); } catch { /* */ } rec = null; }
+  clearInterval(tickTimer);
+  $('mic').classList.remove('on');
+  stream?.getTracks().forEach((t) => t.stop()); stream = null;
+  try { wakeLock?.release(); } catch { /* */ }
+  wakeLock = null;
+  status('توقف الاستماع. اضغط الميكروفون للمتابعة');
+}
+
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && listening) {
+    try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* */ }
+  }
+});
+
+function tick() {
+  if (!listening || pending || !modelReady) return;
+  const silentFor = performance.now() - lastVoice;
+  if (silentFor > 4000) { ringLen = 0; debug('صمت… بانتظار التلاوة'); return; }   // صمت طويل: نبدأ مقطعاً جديداً
+  if (ringLen < SR * 1.5) return;
+  const secs = current < 0 ? MAX_SEC : 7;
+  const len = Math.min(ringLen, SR * secs);
+  const audio = ring.slice(ringLen - len, ringLen);
+  pending = true;
+  worker.postMessage({ type: 'transcribe', id: ++reqId, audio }, [audio.buffer]);
+  setTimeout(() => { pending = false; }, 8000); // أمان إن لم يصل رد
+}
+
+function onWorkerMessage({ data }) {
+  if (data.type !== 'text') return;
+  pending = false;
+  if (!listening) return;
+  if (data.error) { debug('خطأ: ' + data.error); return; }
+  handleHeard(data.text);
+}
+
+function handleHeard(text) {
+  if (!listening) return;
+  debug(text.trim() ? 'يسمع: ' + text.trim().split(/\s+/).slice(-10).join(' ') : '');
+  // البسملة والاستعاذة لا نبحث عنهما، إلا إذا كانت البسملة آية يقرؤها القارئ الآن
+  const ahead = current >= 0 ? quran.words.slice(current + 1, current + 3).map((w) => w.n) : [];
+  const heard = stripOpenings(tokenize(text), ahead.includes('بسم'));
+  if (heard.length < 2) return;
+
+  if (current < 0) {
+    const r = quran.locate(heard);
+    if (r?.ambiguous) { status('هذه الآية تتكرر في أكثر من موضع… تابع القراءة'); return; }
+    if (r) { lostCount = 0; checkedUpTo = r.end; moveTo(r.end); status('نتابع معكم…'); }
+    else status('نستمع… تابع القراءة');
+    return;
+  }
+  const r = quran.track(heard, current);
+  if (r) {
+    lostCount = 0;
+    for (const i of r.matched) { confirmed.add(i); if (wrong.has(i)) setWrong(i, false); }
+    if (r.end - current > 12 || r.end < checkedUpTo - 12) checkedUpTo = r.end; // قفزة كبيرة: لا نحاسب على ما بينهما
+    else if (markErrors) checkSkipped(r.end - 3);
+    else checkedUpTo = Math.max(checkedUpTo, r.end - 3);
+    if (r.end !== current) moveTo(r.end);
+    return;
+  }
+  // فقدنا الموضع: ربما انتقل القارئ إلى موضع آخر
+  if (++lostCount >= 3) {
+    const g = quran.locate(heard);
+    if (g && !g.ambiguous) { lostCount = 0; checkedUpTo = g.end; moveTo(g.end); }
   }
 }
 
@@ -488,21 +658,62 @@ async function exportDev(sess) {
   }
 }
 
-/* ===================== تنبيه الأخطاء ===================== */
+/* ===================== الأخطاء ===================== */
 let markErrors = true;
 try { markErrors = localStorage.getItem('iquraan.errors') !== 'off'; } catch { /* */ }
-function paintErrorsBtn() {
-  $('errors-btn').classList.toggle('off', !markErrors);
-  $('errors-btn').title = markErrors ? 'تنبيه الأخطاء مفعّل' : 'تنبيه الأخطاء متوقف';
+
+// تحويل ما سمعه المحرك (حروف ورموز حركات) إلى كتابة عربية مشكولة
+function phonemesToArabic(p) {
+  return p.replace(/aa/g, 'َا').replace(/uu/g, 'ُو').replace(/ii/g, 'ِي')
+    .replace(/A/g, 'َا').replace(/I/g, 'ِي').replace(/U/g, 'ُو')
+    .replace(/a/g, 'َ').replace(/i/g, 'ِ').replace(/u/g, 'ُ')
+    .replace(/ں/g, 'ن').replace(/~/g, '');
 }
+
+function paintErrorCount() {
+  const n = wrong.size;
+  $('errors-btn').querySelector('span').textContent = n ? 'الأخطاء ' + ar(n) : 'الأخطاء';
+  $('errors-btn').classList.toggle('off', !markErrors);
+}
+
+function renderErrorList() {
+  const list = $('errors-list');
+  list.innerHTML = '';
+  const items = [...errorInfo.entries()].sort((x, y) => x[0] - y[0]);
+  $('errors-empty').hidden = items.length > 0;
+  for (const [i, info] of items) {
+    const w = quran.words[i], v = quran.verses[w.v];
+    const li = document.createElement('li');
+    li.innerHTML = '<b class="err-word"></b><span class="err-type"></span><span class="err-where"></span>';
+    li.querySelector('.err-word').textContent = w.text;
+    li.querySelector('.err-type').textContent = info.type + (info.heard ? ' — سُمعت: ' + info.heard : '');
+    li.querySelector('.err-where').textContent = 'سورة ' + quran.surahName(v.s) + ' · آية ' + ar(v.a);
+    li.addEventListener('click', () => {
+      $('errors-dialog').close();
+      if (w.page !== shownPage) renderPage(w.page);
+      const el = document.querySelector(`.w[data-i="${i}"]`);
+      if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); }
+    });
+    list.appendChild(li);
+  }
+}
+
 $('errors-btn').addEventListener('click', () => {
-  markErrors = !markErrors;
-  try { localStorage.setItem('iquraan.errors', markErrors ? 'on' : 'off'); } catch { /* */ }
-  if (!markErrors) { for (const i of [...wrong]) setWrong(i, false); checkedUpTo = Math.max(checkedUpTo, current); }
-  paintErrorsBtn();
-  status(markErrors ? 'تنبيه الأخطاء مفعّل: الكلمة المتجاوزة تتحول للأحمر' : 'تنبيه الأخطاء متوقف');
+  $('errors-color').checked = markErrors;
+  renderErrorList();
+  $('errors-dialog').showModal();
 });
-paintErrorsBtn();
+$('errors-color').addEventListener('change', () => {
+  markErrors = $('errors-color').checked;
+  try { localStorage.setItem('iquraan.errors', markErrors ? 'on' : 'off'); } catch { /* */ }
+  for (const i of wrong) { const el = document.querySelector(`.w[data-i="${i}"]`); if (el) el.classList.toggle('wrong', markErrors); }
+  paintErrorCount();
+});
+$('errors-clear').addEventListener('click', () => {
+  for (const i of [...wrong]) setWrong(i, false);
+  renderErrorList();
+});
+paintErrorCount();
 
 /* ===================== شاشة المجلس ===================== */
 let tv = null, tvCode = '';

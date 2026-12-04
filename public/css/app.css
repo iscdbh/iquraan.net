@@ -220,3 +220,12 @@ body.present .present-exit {
 .credits { text-align: center; font-size: 11px; color: var(--muted); margin: 4px 16px 10px; line-height: 1.7; }
 .credits a { color: inherit; }
 body.present .credits { display: none; }
+
+/* ===== قائمة الأخطاء ===== */
+.errors-list { list-style: none; margin: 0 0 10px; padding: 0; max-height: 50dvh; overflow: auto; }
+.errors-list li { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; padding: 10px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.err-word { grid-row: span 2; font-family: 'Amiri Quran Local', 'Amiri Quran', serif; font-size: 24px; color: var(--red); font-weight: 400; align-self: center; }
+.err-type { font-size: 14px; }
+.err-where { font-size: 12px; color: var(--muted); }
+.w.flash { animation: flash 1.6s ease; }
+@keyframes flash { 0%, 100% { background: transparent; } 20%, 60% { background: rgba(214, 54, 44, .2); } }

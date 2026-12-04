@@ -129,6 +129,19 @@
   </form>
 </dialog>
 
+<dialog id="errors-dialog">
+  <form method="dialog" class="dialog-body">
+    <h2>الأخطاء في هذه القراءة</h2>
+    <p id="errors-empty" class="tip small">لا توجد أخطاء حتى الآن.</p>
+    <ul id="errors-list" class="errors-list"></ul>
+    <label class="check"><input type="checkbox" id="errors-color"> تلوين الأخطاء بالأحمر في المصحف</label>
+    <div class="row">
+      <button id="errors-clear" type="button" class="btn link">مسح القائمة</button>
+      <button value="close" class="btn primary">إغلاق</button>
+    </div>
+  </form>
+</dialog>
+
 <button id="present-exit" class="present-exit" type="button" aria-label="الخروج من وضع العرض">✕</button>
 
 <!-- تحميل محرك التعرف -->
