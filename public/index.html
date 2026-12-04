@@ -53,8 +53,14 @@
 <section id="screen-read" class="screen">
   <header class="topbar">
     <div class="live"><span class="dot"></span><span id="live-name"></span></div>
-    <div class="meta"><span id="meta-surah"></span><span class="sep">·</span><span id="meta-juz"></span></div>
+    <div class="tools">
+      <button id="errors-btn" class="chip" type="button" aria-label="تنبيه الأخطاء"><i class="err-dot"></i><span>الأخطاء</span></button>
+      <button id="tv-btn" class="chip" type="button" aria-label="عرض على شاشة المجلس">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v11H3zM8 20h8M12 16v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>الشاشة</span>
+      </button>
+    </div>
   </header>
+  <div class="subbar"><span id="meta-surah"></span><span class="sep">·</span><span id="meta-juz"></span></div>
 
   <main class="mushaf-wrap">
     <article id="page" class="mushaf-page" aria-live="polite"></article>
@@ -91,6 +97,20 @@
     <div class="row">
       <button value="cancel" class="btn link">إلغاء</button>
       <button id="mic-start" type="button" class="btn primary">ابدأ التلاوة</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ربط شاشة المجلس -->
+<dialog id="tv-dialog">
+  <form method="dialog" class="dialog-body">
+    <h2>العرض على شاشة المجلس</h2>
+    <p class="tip">١. افتح <b>iquraan.net/tv</b> على التلفزيون (من متصفحه، أو كروم كاست، أو لابتوب موصول به).<br>٢. سيظهر على الشاشة رمز من ٤ أرقام ورمز QR.<br>٣. امسح رمز QR بكاميرا الجوال، أو اكتب الرقم هنا:</p>
+    <input id="tv-code" class="code-input" inputmode="numeric" maxlength="4" placeholder="١٢٣٤" autocomplete="off">
+    <p id="tv-hint" class="hint"></p>
+    <div class="row">
+      <button value="cancel" class="btn link">إلغاء</button>
+      <button id="tv-connect" type="button" class="btn primary">ربط</button>
     </div>
   </form>
 </dialog>

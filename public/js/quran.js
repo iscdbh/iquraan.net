@@ -91,32 +91,47 @@ export class Quran {
   }
 
   // محاذاة كلمات المسموع مع النص ابتداءً من موضع معيّن (مع السماح بكلمة ناقصة أو زائدة)
-  // تعيد {score, end} حيث end موضع آخر كلمة مطابقة في المصحف
-  alignForward(heard, start, maxLen) {
+  // تعيد {score, end}، ومع trace تعيد أيضاً matched: مواضع كلمات المصحف التي نُطقت صحيحة
+  alignForward(heard, start, maxLen, trace = false) {
     const W = this.words;
     const n = heard.length;
     const m = Math.min(maxLen, W.length - start);
-    if (m <= 0) return { score: 0, end: start - 1 };
-    // برمجة ديناميكية: محاذاة شاملة للمسموع، جزئية لنص المصحف (تبدأ من start)
+    if (m <= 0) return { score: 0, end: start - 1, matched: [] };
     const GAP = -0.6;
-    let prev = new Float32Array(m + 1);
-    let cur = new Float32Array(m + 1);
-    prev[0] = 0;
-    for (let j = 1; j <= m; j++) prev[j] = -0.2 * j; // تخطي كلمات قليلة في بداية المقطع
-    let best = { score: -Infinity, end: start - 1 };
+    const cols = m + 1;
+    const H = new Float32Array((n + 1) * cols);
+    const D = trace ? new Uint8Array((n + 1) * cols) : null; // 1 مطابقة، 2 كلمة زائدة من القارئ، 3 كلمة متجاوزة
+    const S = trace ? new Float32Array((n + 1) * cols) : null;
+    for (let j = 1; j <= m; j++) { H[j] = -0.2 * j; if (D) D[j] = 3; } // تخطي كلمات قليلة في بداية المقطع
     for (let i = 1; i <= n; i++) {
-      cur[0] = GAP * i;
+      H[i * cols] = GAP * i; if (D) D[i * cols] = 2;
       for (let j = 1; j <= m; j++) {
         const sim = similarity(heard[i - 1], W[start + j - 1]);
-        const match = prev[j - 1] + (sim >= 0.6 ? sim : (sim - 1) * 0.6);
-        cur[j] = Math.max(match, prev[j] + GAP, cur[j - 1] + GAP);
+        const mt = H[(i - 1) * cols + j - 1] + (sim >= 0.6 ? sim : (sim - 1) * 0.6);
+        const up = H[(i - 1) * cols + j] + GAP;
+        const left = H[i * cols + j - 1] + GAP;
+        let v = mt, d = 1;
+        if (up > v) { v = up; d = 2; }
+        if (left > v) { v = left; d = 3; }
+        H[i * cols + j] = v;
+        if (D) { D[i * cols + j] = d; S[i * cols + j] = sim; }
       }
-      [prev, cur] = [cur, prev];
     }
-    for (let j = 1; j <= m; j++) {
-      if (prev[j] > best.score) best = { score: prev[j], end: start + j - 1 };
+    let bj = 1;
+    for (let j = 2; j <= m; j++) if (H[n * cols + j] > H[n * cols + bj]) bj = j;
+    const res = { score: H[n * cols + bj], end: start + bj - 1 };
+    if (trace) {
+      const matched = [];
+      let i = n, j = bj;
+      while (i > 0 && j > 0) {
+        const d = D[i * cols + j];
+        if (d === 1) { if (S[i * cols + j] >= 0.5) matched.push(start + j - 1); i--; j--; }
+        else if (d === 2) i--;
+        else j--;
+      }
+      res.matched = matched;
     }
-    return best;
+    return res;
   }
 
   // البحث في القرآن كله عن موضع المسموع
@@ -158,10 +173,11 @@ export class Quran {
     // نجرب نقاط بداية حول الموضع الحالي
     for (let s = from; s <= pos + 6 && s < this.words.length; s++) {
       const r = this.alignForward(tail, s, tail.length + 6);
-      if (!best || r.score > best.score) best = r;
+      if (!best || r.score > best.score) best = { ...r, start: s };
     }
     if (!best || best.score < tail.length * 0.4) return null;
-    return { end: best.end };
+    const t = this.alignForward(tail, best.start, tail.length + 6, true);
+    return { end: t.end, matched: t.matched };
   }
 }
 
@@ -170,13 +186,21 @@ const OPENINGS = [
   ['بسم', 'الله', 'الرحمن', 'الرحيم'],
 ].map(arr => arr.map(w => makeToken(w)));
 
-// حذف الاستعاذة والبسملة من بداية التلاوة قبل البحث
-export function stripOpenings(toks) {
-  let out = toks;
-  for (const op of OPENINGS) {
-    let k = 0, i = 0;
-    while (i < out.length && k < op.length && similarity(out[i], op[k]) >= 0.7) { i++; k++; }
-    if (k >= op.length - 1) out = out.slice(i);
+// حذف الاستعاذة والبسملة أينما وردت في المسموع، فلا نبحث عنهما في المصحف
+// keepBasmala: إذا كان القارئ فعلاً عند بسملة هي جزء من الآيات (الفاتحة، النمل ٣٠)
+export function stripOpenings(toks, keepBasmala = false) {
+  const out = [];
+  let i = 0;
+  outer: while (i < toks.length) {
+    for (const [oi, op] of OPENINGS.entries()) {
+      if (keepBasmala && oi === 1) continue;
+      let k = 0;
+      while (i + k < toks.length && k < op.length && similarity(toks[i + k], op[k]) >= 0.7) k++;
+      const complete = k >= op.length - 1;
+      const stillSpeaking = k > 0 && i + k === toks.length && k >= 1; // بداية استعاذة/بسملة لم تكتمل بعد
+      if (complete || stillSpeaking) { i += k; continue outer; }
+    }
+    out.push(toks[i]); i++;
   }
   return out;
 }

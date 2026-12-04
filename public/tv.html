@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>شاشة المجلس | آي قرآن</title>
+<meta name="theme-color" content="#f7f3ea">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="preload" href="fonts/amiri-quran.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/tv.css">
+</head>
+<body class="tv">
+
+<!-- انتظار ربط جوال القارئ -->
+<section id="tv-wait" class="tv-wait">
+  <div class="brand">آي قرآن</div>
+  <p class="lead">شاشة المجلس</p>
+  <div class="pair">
+    <div id="qr" class="qr"></div>
+    <div class="pair-text">
+      <p>امسح الرمز بكاميرا جوال القارئ</p>
+      <p class="muted">أو من صفحة التلاوة اضغط «الشاشة» وأدخل الرقم:</p>
+      <div id="code" class="code">····</div>
+    </div>
+  </div>
+  <p id="wait-state" class="muted small"></p>
+</section>
+
+<!-- العرض -->
+<section id="tv-show" class="tv-show" hidden>
+  <header class="topbar">
+    <div class="live"><span class="dot"></span><span id="tv-majlis"></span></div>
+    <div class="meta"><span id="tv-surah"></span><span class="sep">·</span><span id="tv-juz"></span><span class="sep">·</span><span id="tv-page"></span></div>
+  </header>
+  <main class="mushaf-wrap">
+    <article id="tv-mushaf" class="mushaf-page"></article>
+  </main>
+</section>
+
+<button id="fs" class="fs" type="button" aria-label="ملء الشاشة">⛶</button>
+<script type="module" src="js/tv.js"></script>
+</body>
+</html>

@@ -1,4 +1,5 @@
-import { Quran, tokenize } from './quran.js';
+import { Quran, tokenize, stripOpenings } from './quran.js';
+import { renderMushafPage, markCurrent, ar, connectRoom } from './mushaf.js';
 
 const $ = (id) => document.getElementById(id);
 const PROFILE_KEY = 'iquraan.profile';
@@ -87,75 +88,60 @@ $('confirm-edit').addEventListener('click', () => openSetup(getProfile()));
 let quran = null;
 let shownPage = 0;
 let current = -1;           // موضع الكلمة الحالية في القرآن
-const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
-const ar = (n) => String(n).replace(/\d/g, (d) => ARABIC_DIGITS[d]);
+// الأخطاء: كلمات تجاوزها القارئ أو أخطأ فيها خطأً جلياً
+const wrong = new Set();
+const confirmed = new Set();
+let checkedUpTo = -1;
 
 function renderPage(p) {
   p = Math.max(1, Math.min(604, p));
   shownPage = p;
   try { localStorage.setItem(PAGE_KEY, p); } catch { /* */ }
-  const el = $('page');
-  const frag = document.createDocumentFragment();
-  for (const vi of quran.pageVerses[p]) {
-    const v = quran.verses[vi];
-    if (v.a === 1) {
-      const h = document.createElement('span');
-      h.className = 'surah-head';
-      h.textContent = 'سورة ' + quran.surahName(v.s);
-      frag.appendChild(h);
-      if (v.s !== 1 && v.s !== 9) {
-        const b = document.createElement('span');
-        b.className = 'basmala';
-        b.textContent = 'بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ';
-        frag.appendChild(b);
-      }
-    }
-    for (let i = v.first; i <= v.last; i++) {
-      const w = document.createElement('span');
-      w.className = 'w';
-      w.dataset.i = i;
-      w.textContent = quran.words[i].text;
-      frag.appendChild(w);
-      frag.appendChild(document.createTextNode(' '));
-    }
-    const n = document.createElement('span');
-    n.className = 'ayah-no';
-    n.textContent = '﴿' + ar(v.a) + '﴾';
-    frag.appendChild(n);
-    frag.appendChild(document.createTextNode(' '));
-  }
-  el.replaceChildren(frag);
-  const first = quran.verses[quran.pageVerses[p][0]];
+  const first = renderMushafPage($('page'), quran, p, wrong);
   $('meta-surah').textContent = 'سورة ' + quran.surahName(first.s);
   $('meta-juz').textContent = 'الجزء ' + ar(first.juz);
   $('page-no').textContent = ar(p);
   highlight();
 }
 
-function highlight() {
-  const old = document.querySelector('.w.cur');
-  if (old) old.classList.remove('cur');
-  if (current < 0) return;
-  const el = document.querySelector(`.w[data-i="${current}"]`);
-  if (el) {
-    el.classList.add('cur');
-    const r = el.getBoundingClientRect();
-    if (r.top < 70 || r.bottom > innerHeight - 140) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+function highlight() { markCurrent($('page'), current); }
+
+function setWrong(i, on) {
+  if (on) wrong.add(i); else wrong.delete(i);
+  const el = document.querySelector(`.w[data-i="${i}"]`);
+  if (el) el.classList.toggle('wrong', on);
+}
+
+// بعد أن يتجاوز القارئ الكلمة بثلاث كلمات، إن لم نسمعها صحيحة تتحول للأحمر
+function checkSkipped(upTo) {
+  for (let i = checkedUpTo + 1; i <= upTo; i++) {
+    const v = quran.verses[quran.words[i].v];
+    if (v.s === 1 && v.a === 1) continue; // البسملة في الفاتحة: لا نحاسب عليها
+    if (!confirmed.has(i)) setWrong(i, true);
   }
+  if (upTo > checkedUpTo) checkedUpTo = upTo;
 }
 
 function moveTo(i) {
   current = i;
+  tv?.send({ t: 'pos', i, majlis: getProfile()?.majlis || '' });
   const p = quran.words[i].page;
   if (p !== shownPage) { renderPage(p); window.scrollTo({ top: 0 }); }
   highlight();
 }
 
-$('next-page').addEventListener('click', () => { renderPage(shownPage + 1); window.scrollTo({ top: 0 }); });
-$('prev-page').addEventListener('click', () => { renderPage(shownPage - 1); window.scrollTo({ top: 0 }); });
+function turnPage(p) {
+  renderPage(p);
+  window.scrollTo({ top: 0 });
+  tv?.send({ t: 'page', p: shownPage, majlis: getProfile()?.majlis || '' });
+}
+$('next-page').addEventListener('click', () => turnPage(shownPage + 1));
+$('prev-page').addEventListener('click', () => turnPage(shownPage - 1));
 
 function openRead(p) {
   show('screen-read');
+  const fromQr = new URLSearchParams(location.search).get('tv');
+  if (fromQr && /^\d{4}$/.test(fromQr) && !tv) { connectTv(fromQr); history.replaceState(null, '', '/'); }
   $('live-name').textContent = p.majlis;
   let last = 1;
   try { last = parseInt(localStorage.getItem(PAGE_KEY), 10) || 1; } catch { /* */ }
@@ -416,28 +402,87 @@ function onWorkerMessage({ data }) {
 function handleHeard(text) {
   if (!listening) return;
   debug(text.trim() ? 'يسمع: ' + text.trim().split(/\s+/).slice(-10).join(' ') : '');
-  const heard = tokenize(text);
+  // البسملة والاستعاذة لا نبحث عنهما، إلا إذا كانت البسملة آية يقرؤها القارئ الآن
+  const ahead = current >= 0 ? quran.words.slice(current + 1, current + 3).map((w) => w.n) : [];
+  const heard = stripOpenings(tokenize(text), ahead.includes('بسم'));
   if (heard.length < 2) return;
 
   if (current < 0) {
     const r = quran.locate(heard);
     if (r?.ambiguous) { status('هذه الآية تتكرر في أكثر من موضع… تابع القراءة'); return; }
-    if (r) { lostCount = 0; moveTo(r.end); status('نتابع معكم…'); }
+    if (r) { lostCount = 0; checkedUpTo = r.end; moveTo(r.end); status('نتابع معكم…'); }
     else status('نستمع… تابع القراءة');
     return;
   }
   const r = quran.track(heard, current);
   if (r) {
     lostCount = 0;
+    for (const i of r.matched) { confirmed.add(i); if (wrong.has(i)) setWrong(i, false); }
+    if (r.end - current > 12 || r.end < checkedUpTo - 12) checkedUpTo = r.end; // قفزة كبيرة: لا نحاسب على ما بينهما
+    else if (markErrors) checkSkipped(r.end - 3);
+    else checkedUpTo = Math.max(checkedUpTo, r.end - 3);
     if (r.end !== current) moveTo(r.end);
     return;
   }
   // فقدنا الموضع: ربما انتقل القارئ إلى موضع آخر
   if (++lostCount >= 3) {
     const g = quran.locate(heard);
-    if (g && !g.ambiguous) { lostCount = 0; moveTo(g.end); }
+    if (g && !g.ambiguous) { lostCount = 0; checkedUpTo = g.end; moveTo(g.end); }
   }
 }
+
+/* ===================== تنبيه الأخطاء ===================== */
+let markErrors = true;
+try { markErrors = localStorage.getItem('iquraan.errors') !== 'off'; } catch { /* */ }
+function paintErrorsBtn() {
+  $('errors-btn').classList.toggle('off', !markErrors);
+  $('errors-btn').title = markErrors ? 'تنبيه الأخطاء مفعّل' : 'تنبيه الأخطاء متوقف';
+}
+$('errors-btn').addEventListener('click', () => {
+  markErrors = !markErrors;
+  try { localStorage.setItem('iquraan.errors', markErrors ? 'on' : 'off'); } catch { /* */ }
+  if (!markErrors) { for (const i of [...wrong]) setWrong(i, false); checkedUpTo = Math.max(checkedUpTo, current); }
+  paintErrorsBtn();
+  status(markErrors ? 'تنبيه الأخطاء مفعّل: الكلمة المتجاوزة تتحول للأحمر' : 'تنبيه الأخطاء متوقف');
+});
+paintErrorsBtn();
+
+/* ===================== شاشة المجلس ===================== */
+let tv = null, tvCode = '';
+function paintTvBtn(state) {
+  const b = $('tv-btn');
+  b.classList.toggle('on', !!tv && state === 'open');
+  b.querySelector('span').textContent = tv ? ar(tvCode) : 'الشاشة';
+}
+function sendState() {
+  tv?.send({ t: 'hello', majlis: getProfile()?.majlis || '', p: shownPage, i: current });
+}
+function connectTv(code) {
+  tv?.close();
+  tvCode = code;
+  tv = connectRoom(code, 'reader', (m) => { if (m.t === 'sync') sendState(); }, (st) => {
+    paintTvBtn(st);
+    if (st === 'open') { sendState(); status('متصل بشاشة المجلس ' + ar(code)); }
+  });
+  paintTvBtn('connecting');
+}
+function disconnectTv() {
+  tv?.close(); tv = null; tvCode = '';
+  paintTvBtn();
+  status('تم فصل شاشة المجلس');
+}
+$('tv-btn').addEventListener('click', () => {
+  if (tv) { if (confirm('فصل شاشة المجلس؟')) disconnectTv(); return; }
+  $('tv-code').value = '';
+  $('tv-dialog').showModal();
+});
+$('tv-connect').addEventListener('click', (e) => {
+  e.preventDefault();
+  const code = ($('tv-code').value || '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\D/g, '');
+  if (code.length !== 4) { $('tv-hint').textContent = 'الرمز ٤ أرقام كما يظهر على الشاشة'; return; }
+  $('tv-dialog').close();
+  connectTv(code);
+});
 
 /* ===================== البداية ===================== */
 (async function init() {

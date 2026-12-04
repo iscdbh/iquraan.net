@@ -1,0 +1,26 @@
+[hidden] { display: none !important; }
+/* شاشة المجلس: خط كبير يُقرأ من بعيد */
+body.tv { overflow-x: hidden; }
+.tv-wait { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 4vh 4vw; gap: 2vh; }
+.tv-wait .brand { font-size: clamp(56px, 8vw, 120px); }
+.tv-wait .lead { font-size: clamp(20px, 2.4vw, 34px); margin: 0; }
+.pair { display: flex; align-items: center; gap: 5vw; margin-top: 3vh; flex-wrap: wrap; justify-content: center; }
+.qr { background: #fff; padding: 18px; border-radius: 16px; border: 1px solid var(--line); line-height: 0; }
+.qr svg { width: clamp(180px, 22vw, 320px); height: auto; }
+.pair-text { font-size: clamp(18px, 2vw, 28px); line-height: 1.7; }
+.pair-text p { margin: 0; }
+.code { font-size: clamp(64px, 10vw, 150px); font-weight: 700; letter-spacing: .15em; color: var(--green); direction: ltr; margin-top: 1vh; }
+
+.tv-show .topbar { font-size: clamp(18px, 2vw, 30px); }
+.tv-show .live { font-size: inherit; }
+.tv-show .dot { width: .7em; height: .7em; }
+.tv-show .meta { font-size: .8em; color: var(--muted); }
+.tv-show .meta .sep { margin: 0 .4em; }
+.tv-show .mushaf-page {
+  max-width: 1500px;
+  font-size: clamp(30px, 3.6vw, 64px);
+  line-height: 2.1;
+  padding: 2vh 3vw 3vh;
+}
+.fs { position: fixed; bottom: 14px; left: 14px; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line); background: var(--page); color: var(--muted); font-size: 20px; cursor: pointer; opacity: .6; }
+.fs:hover { opacity: 1; }
