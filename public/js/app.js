@@ -1,6 +1,7 @@
 import { Quran, tokenize, stripOpenings } from './quran.js';
 import { renderMushafPage, markCurrent, ar, connectRoom } from './mushaf.js';
 import { CAST_APP_ID, CAST_NS } from './config.js';
+import { PronChecker, WordAssembler } from './pron-check.js';
 
 const $ = (id) => document.getElementById(id);
 const PROFILE_KEY = 'iquraan.profile';
@@ -302,6 +303,8 @@ try {
   wantFull = localStorage.getItem('iquraan.fullModel') === '1';
 } catch { /* */ }
 let tilawaMod = null, tilawaSync = null, tilawa = null, tSession = null, tMic = null;
+let pronRef = null, pron = null, asm = null, evTimer = 0, evSeen = 0, lastLock = -1, lockStreak = 0, pendingSkip = null;
+const lockLog = (window.__iqLocks = []);
 const shownErrors = new Map(); // رقم الخطأ ← موضع الكلمة
 function tilawaLib() {
   if (!tilawaMod) tilawaMod = import('./vendor/tilawa.mjs').then((m) => (tilawaSync = m));
@@ -332,7 +335,9 @@ async function loadTilawaOnce() {
   // الافتراضي: النموذج الخفيف (٢٥ ميغابايت). الكامل اختياري من نافذة الميكروفون
   try {
     // كل ملفات المحرك مستضافة داخل موقعنا (النموذج الخفيف، المرجع، ONNX Runtime)
-    tilawa = await createTilawa({ assetBase: base, tier: 'lite', onProgress, recordEvidence: devMode });
+    tilawa = await createTilawa({ assetBase: base, tier: 'lite', onProgress, recordEvidence: true });
+    // مرجع النطق (نفس الملف الذي حمّله المحرك، يأتي من ذاكرة المتصفح)
+    fetch(base + 'reference/ref-v3.json').then((r) => r.json()).then((ref) => { pronRef = ref; }).catch(() => {});
   } finally {
     ov.hidden = true;
   }
@@ -348,7 +353,19 @@ async function startTilawa(prepared) {
     return false;
   }
   tSession = tilawa.startFreeRecitation({ confirm: { after: 'next-word' } });
+  pron = pronRef ? new PronChecker(pronRef) : null;
+  asm = new WordAssembler(); evSeen = 0; lastLock = -1; lockStreak = 0; pendingSkip = null;
   tSession.subscribe(onTilawaEvent);
+  // نقرأ ما سمعه المحرك من حروف وحركات أولاً بأول، ونجمعه كلمات
+  clearInterval(evTimer);
+  evTimer = setInterval(() => {
+    if (!pron && pronRef) pron = new PronChecker(pronRef);
+    if (!tSession || !pron) return;
+    let ev; try { ev = tSession.evidence(); } catch { return; }
+    for (; evSeen < ev.length; evSeen++) {
+      asm.push(ev[evSeen].phonemes, (text, conf, start, end) => pron.hear(text, conf, end * 40));
+    }
+  }, 600);
   try {
     tMic = await tilawa.listen(tSession, { prepared });
   } catch (err) {
@@ -374,6 +391,40 @@ function onTilawaEvent(e) {
     if (!w || e.state !== 'locked') return;
     const i = quran.wordAt(w.word);
     if (i < 0) return;
+    if (pron) {
+      const g = pron.index(w.word);
+      lockLog.push(`${w.word.ayah}:${w.word.word}`); if (lockLog.length > 300) lockLog.shift();
+      // كلمات تجاوزها القارئ: قفزة قصيرة للأمام (٢ إلى ٨ كلمات) بعد متابعة مستقرة.
+      // لا نلوّنها إلا إذا استمرت المتابعة بعدها كلمتين متتاليتين، حتى لا نخطئ عند تثبيت موضع خاطئ مؤقتاً.
+      if (pendingSkip) {
+        if (g === pendingSkip.at + pendingSkip.ok + 1) {
+          if (++pendingSkip.ok >= 2) {
+            for (const k of pendingSkip.words) {
+              const W = pron.words[k];
+              const di = quran.wordAt({ surah: W.s, ayah: W.a, word: W.w });
+              if (di >= 0 && markErrors) { setWrong(di, true); (window.__iqFlags ||= []).push(`skip ${W.a}:${W.w}`); }
+            }
+            pendingSkip = null;
+          }
+        } else if (g !== pendingSkip.at + pendingSkip.ok) pendingSkip = null;
+      }
+      if (lastLock >= 0 && lockStreak >= 2 && g - lastLock >= 2 && g - lastLock <= 8) {
+        const words = [];
+        for (let k = lastLock + 1; k < g; k++) { const W = pron.words[k]; if (!(W.s === 1 && W.a === 1)) words.push(k); }
+        if (words.length) pendingSkip = { at: g, ok: 0, words };
+      }
+      lockStreak = g - lastLock === 1 ? lockStreak + 1 : (g === lastLock ? lockStreak : 0);
+      lastLock = g;
+      // أخطاء النطق داخل الكلمة (مثل المد بدل الشدة)
+      for (const r of pron.setPosition(w.word, e.timeMs + 400)) {
+        const W = pron.words[r.g];
+        const di = quran.wordAt({ surah: W.s, ayah: W.a, word: W.w });
+        if (di < 0) continue;
+        if (r.flag) (window.__iqFlags ||= []).push(`pron ${W.a}:${W.w} heard ${r.heard} at lock ${w.word.ayah}:${w.word.word}`);
+        if (r.flag && markErrors) setWrong(di, true);
+        else if (r.cleared) setWrong(di, false);
+      }
+    }
     if (current < 0) status('نتابع معكم…');
     if (i !== current) moveTo(i);
     return;
@@ -485,6 +536,7 @@ async function startListening() {
 
 function stopListening() {
   listening = false;
+  clearInterval(evTimer);
   if (tMic) {
     const m = tMic, sess = tSession; tMic = null; tSession = null;
     m.stop().then(() => { if (devMode) exportDev(sess); }).catch(() => {});

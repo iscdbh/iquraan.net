@@ -1,0 +1,117 @@
+// فحص النطق داخل الكلمة: يقارن ما سمعه المحرك (حروف وحركات) بصيغ الكلمة الصحيحة
+// (وصلاً، ووقفاً، وابتداءً) من مرجع Tilawa. يلتقط الأخطاء البنيوية مثل «تَمِيزُ» بدل «تَمَيَّزُ».
+// لا يحاسب على أول كلمة في الآية ولا آخرها، لأن صيغهما تتغير بالوصل والوقف.
+
+function lev(a, b) {
+  const m = a.length, n = b.length;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j), cur = new Array(n + 1);
+  for (let i = 1; i <= m; i++) {
+    cur[0] = i;
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    [prev, cur] = [cur, prev];
+  }
+  return prev[n];
+}
+
+// تقسيم نص الأصوات إلى رموز: aa/ii/uu حرف مد واحد، و a i u A I U ں ~ والحروف
+function tokens(s) {
+  return [...s];
+}
+
+// كلمات الاستعاذة والبسملة كما ينطقها المحرك: لا نحاسب عليها
+const OPENING = new Set(['ءaعUذu', 'ءaعUذ', 'بiلAهi', 'مiنa', 'شaيطAنi', 'رaجIمi', 'رaجIم', 'بiسمi', 'لAهi', 'رaحمAنi', 'رaحIمi', 'رaحIم']);
+
+export class PronChecker {
+  constructor(ref) {
+    this.words = []; // {s, a, w, forms:[...], first, last}
+    this.key = new Map();
+    for (const A of ref.ayahs) {
+      const segs = A.p.split('|');
+      A.w.forEach((_, k) => {
+        const forms = new Set([segs[k], ...(A.waqf?.[k] || []), ...(A.iso?.[k] || [])]);
+        this.key.set(`${A.s}:${A.a}:${k + 1}`, this.words.length);
+        this.words.push({ s: A.s, a: A.a, w: k + 1, forms: [...forms].filter(Boolean), conn: segs[k], first: k === 0, last: k === A.w.length - 1 });
+      });
+    }
+    this.pos = -1;           // آخر كلمة ثبتها المتتبع
+    this.flagged = new Map(); // رقم الكلمة ← ما سُمع
+    this.pending = [];       // كلمات مسموعة تنتظر تثبيت الموضع بعدها
+  }
+
+  index(ref) { return this.key.get(`${ref.surah}:${ref.ayah}:${ref.word}`) ?? -1; }
+  // كلمة مسموعة مكتملة: تنتظر حتى يثبت المتتبع موضعاً بعدها، ثم نحكم عليها
+  hear(text, conf, tMs) {
+    if (!text || text.length < 3 || conf < 0.55) return;
+    this.pending.push({ text, conf, t: tMs });
+    if (this.pending.length > 12) this.pending.shift();
+  }
+
+  // تثبيت موضع جديد عند الزمن tMs ← نتائج الحكم على الكلمات المنتظرة قبله
+  setPosition(ref, tMs) {
+    const g = this.index(ref);
+    if (g < 0) return [];
+    const prev = this.pos;
+    this.pos = g;
+    // قفزة (أول تثبيت، أو انتقال لموضع بعيد): ننتظر تثبيتاً متتالياً يؤكدها قبل الحكم
+    if (prev < 0 || g - prev < 0 || g - prev > 3) return [];
+    const out = [];
+    const keep = [];
+    for (const w of this.pending) {
+      if (w.t > tMs) { keep.push(w); continue; }
+      const r = this.judge(w.text, g);
+      if (r && r.none) { if (tMs - w.t < 8000) keep.push(w); continue; } // لم تطابق كلمة قريبة: ربما ثُبّت الموضع خطأً
+      if (r) out.push(r);
+    }
+    this.pending = keep;
+    return out;
+  }
+
+  judge(heard, pos) {
+    let best = null;
+    for (let g = Math.max(0, pos - 6); g <= pos; g++) {
+      const W = this.words[g];
+      let d = Infinity;
+      for (const f of W.forms) d = Math.min(d, lev(tokens(heard), tokens(f)));
+      const rel = d / Math.max(3, W.conn.length);
+      if (!best || rel < best.rel) best = { g, d, rel };
+    }
+    if (!best || best.rel > 0.5) return { none: true };
+    const W = this.words[best.g];
+    if (best.d === 0) {
+      if (this.flagged.has(best.g)) { this.flagged.delete(best.g); return { ok: true, g: best.g, cleared: true }; }
+      return { ok: true, g: best.g };
+    }
+    // نفس الكلمة لكن بنطق مختلف بوضوح: فرق حرفين أو أكثر، ولا يتجاوز نصف الكلمة
+    if (W.first || W.last) return null;
+    if (best.d < 2 || best.rel > 0.4) return null;
+    if (OPENING.has(heard)) return null;
+    // ليست كلمتين ملتصقتين
+    const next = this.words[best.g + 1];
+    if (next && W.forms.some((f) => next.forms.some((n) => lev(heard, f + n) <= 1))) return null;
+    if (this.flagged.has(best.g)) return null;
+    this.flagged.set(best.g, heard);
+    return { flag: true, g: best.g, heard, expected: W.conn, ref: { surah: W.s, ayah: W.a, word: W.w } };
+  }
+}
+
+// يجمّع الأصوات المتدفقة من المحرك إلى كلمات مكتملة
+export class WordAssembler {
+  constructor() { this.seen = new Set(); this.buf = []; }
+  // phonemes: [{p, start, end, conf}] بترتيب زمني، قد تتكرر بين الدفعات
+  push(phonemes, onWord) {
+    for (const ph of phonemes) {
+      const k = ph.start + ph.p;
+      if (this.seen.has(k)) continue;
+      this.seen.add(k);
+      if (ph.p === '|') {
+        if (this.buf.length) {
+          const text = this.buf.map((x) => x.p).join('');
+          const conf = this.buf.reduce((s, x) => s + (x.conf ?? 1), 0) / this.buf.length;
+          onWord(text, conf, this.buf[0].start, this.buf[this.buf.length - 1].end);
+        }
+        this.buf = [];
+      } else this.buf.push(ph);
+    }
+    if (this.seen.size > 20000) this.seen = new Set([...this.seen].slice(-5000));
+  }
+}
