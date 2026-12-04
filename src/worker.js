@@ -32,20 +32,16 @@ async function tilawaAsset(url, env, ctx) {
   const type = TYPES[rel.split('.').pop()] || 'application/octet-stream';
   const headers = { 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable' };
   try {
-    // ١) تخزيننا الدائم في R2 (إن رُبط)، ٢) ذاكرة Cloudflare المؤقتة، ٣) نسخة من tilawa.dev
+    // ١) تخزيننا الدائم في R2 (إن رُبط)، ٢) نسخة من tilawa.dev تحفظها شبكة Cloudflare
     if (env.BUCKET) {
       const hit = await env.BUCKET.get(key);
       if (hit) return new Response(hit.body, { headers: { ...headers, etag: hit.httpEtag } });
     }
-    const cache = caches.default;
-    const cacheKey = new Request(url.origin + '/tilawa/v2/' + rel);
-    const cached = await cache.match(cacheKey);
-    if (cached) return cached;
-    const up = await fetch('https://tilawa.dev/v2/' + rel);
+    // نطلب الملف عبر شبكة Cloudflare مع حفظه في ذاكرتها لمدة سنة، ونمرره للزائر كما هو.
+    // (نسختان متزامنتان من نفس الملف كانتا تعلّقان التنزيل بعد ١ ميغابايت تقريباً)
+    const up = await fetch('https://tilawa.dev/v2/' + rel, { cf: { cacheEverything: true, cacheTtl: 31536000 } });
     if (!up.ok) return new Response('upstream ' + up.status, { status: up.status === 404 ? 404 : 502 });
-    // نمرر الملف للزائر مباشرة، ونحفظ نسخة في الذاكرة المؤقتة في نفس الوقت
     const res = new Response(up.body, { headers });
-    ctx.waitUntil(cache.put(cacheKey, res.clone()).catch(() => {}));
     return res;
   } catch (err) {
     return new Response('engine file error: ' + (err && err.message || err), { status: 502 });
