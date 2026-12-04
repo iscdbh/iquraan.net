@@ -16,37 +16,9 @@ export default {
       const stub = env.ROOM.get(env.ROOM.idFromName(m[1]));
       return stub.fetch(request);
     }
-    if (url.pathname.startsWith('/tilawa/v2/')) return tilawaAsset(url, env, ctx);
     return env.ASSETS.fetch(request);
   },
 };
-
-// ملفات محرك Tilawa (النموذج، المرجع، ONNX Runtime) تُخدم من موقعنا.
-// أول طلب لأي ملف ينسخه مرة واحدة من tilawa.dev، وبعدها لا نعود إليهم أبداً.
-// مسارات هذه الملفات ثابتة لا تتغير (كل إصدار جديد له مسار جديد).
-const TYPES = { onnx: 'application/octet-stream', json: 'application/json', wasm: 'application/wasm', mjs: 'text/javascript', js: 'text/javascript' };
-async function tilawaAsset(url, env, ctx) {
-  const rel = url.pathname.slice('/tilawa/v2/'.length);
-  if (!/^(models|reference|runtime)\/[A-Za-z0-9._\-\/]+$/.test(rel) || rel.includes('..')) return new Response('not found', { status: 404 });
-  const key = 'tilawa/v2/' + rel;
-  const type = TYPES[rel.split('.').pop()] || 'application/octet-stream';
-  const headers = { 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable' };
-  try {
-    // ١) تخزيننا الدائم في R2 (إن رُبط)، ٢) نسخة من tilawa.dev تحفظها شبكة Cloudflare
-    if (env.BUCKET) {
-      const hit = await env.BUCKET.get(key);
-      if (hit) return new Response(hit.body, { headers: { ...headers, etag: hit.httpEtag } });
-    }
-    // نطلب الملف عبر شبكة Cloudflare مع حفظه في ذاكرتها لمدة سنة، ونمرره للزائر كما هو.
-    // (نسختان متزامنتان من نفس الملف كانتا تعلّقان التنزيل بعد ١ ميغابايت تقريباً)
-    const up = await fetch('https://tilawa.dev/v2/' + rel, { cf: { cacheEverything: true, cacheTtl: 31536000 } });
-    if (!up.ok) return new Response('upstream ' + up.status, { status: up.status === 404 ? 404 : 502 });
-    const res = new Response(up.body, { headers });
-    return res;
-  } catch (err) {
-    return new Response('engine file error: ' + (err && err.message || err), { status: 502 });
-  }
-}
 
 // غرفة واحدة لكل رمز: الشاشة تستقبل، وجوال القارئ يرسل موضع الكلمة الحالية
 export class Room extends DurableObject {

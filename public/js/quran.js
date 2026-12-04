@@ -64,7 +64,8 @@ export class Quran {
       const vi = this.verses.length;
       const first = this.words.length;
       for (const raw of text.split(' ')) {
-        const t = raw.replace(/‏/g, '');
+        // التنوين المتتابع (U+08F0-08F2) يُعرض بالتنوين العادي لأن الخط لا يحتويه
+        const t = raw.replace(/\u200f/g, '').replace(/\u08F0/g, '\u064B').replace(/\u08F1/g, '\u064C').replace(/\u08F2/g, '\u064D');
         if (!t) continue;
         const tok = makeToken(t);
         this.words.push({ text: t, n: tok.n, s: tok.s, v: vi, page });

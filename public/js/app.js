@@ -316,7 +316,7 @@ function loadTilawa() {
   return tilawaLoading;
 }
 async function loadTilawaOnce() {
-  const tier = wantFull ? 'full' : 'lite';
+  const tier = 'lite';
   if (tilawa && tilawa.model.tier !== tier) { try { await tilawa.dispose(); } catch { /* */ } tilawa = null; }
   if (tilawa) return tilawa;
   const { createTilawa } = await tilawaLib();
@@ -331,13 +331,8 @@ async function loadTilawaOnce() {
   const base = location.origin + '/tilawa/v2/';
   // الافتراضي: النموذج الخفيف (٢٥ ميغابايت). الكامل اختياري من نافذة الميكروفون
   try {
-    try {
-      tilawa = await createTilawa({ assetBase: base, tier: wantFull ? 'full' : 'lite', onProgress, recordEvidence: devMode });
-    } catch (err) {
-      if (!wantFull) throw err;
-      debug('النموذج الكامل لم يعمل على هذا الجهاز، نستخدم الخفيف');
-      tilawa = await createTilawa({ assetBase: base, tier: 'lite', onProgress, recordEvidence: devMode });
-    }
+    // كل ملفات المحرك مستضافة داخل موقعنا (النموذج الخفيف، المرجع، ONNX Runtime)
+    tilawa = await createTilawa({ assetBase: base, tier: 'lite', onProgress, recordEvidence: devMode });
   } finally {
     ov.hidden = true;
   }
