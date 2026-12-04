@@ -1,5 +1,6 @@
 import { Quran, tokenize, stripOpenings } from './quran.js';
 import { renderMushafPage, markCurrent, ar, connectRoom } from './mushaf.js';
+import { CAST_APP_ID, CAST_NS } from './config.js';
 
 const $ = (id) => document.getElementById(id);
 const PROFILE_KEY = 'iquraan.profile';
@@ -127,7 +128,7 @@ function checkSkipped(upTo) {
 
 function moveTo(i) {
   current = i;
-  tv?.send({ t: 'pos', i, majlis: getProfile()?.majlis || '' });
+  display({ t: 'pos', i, majlis: getProfile()?.majlis || '' });
   const p = quran.words[i].page;
   if (p !== shownPage) { renderPage(p); window.scrollTo({ top: 0 }); }
   highlight();
@@ -136,7 +137,7 @@ function moveTo(i) {
 function turnPage(p) {
   renderPage(p);
   window.scrollTo({ top: 0 });
-  tv?.send({ t: 'page', p: shownPage, majlis: getProfile()?.majlis || '' });
+  display({ t: 'page', p: shownPage, majlis: getProfile()?.majlis || '' });
 }
 $('next-page').addEventListener('click', () => turnPage(shownPage + 1));
 $('prev-page').addEventListener('click', () => turnPage(shownPage - 1));
@@ -460,9 +461,46 @@ function paintTvBtn(state) {
   b.classList.toggle('on', !!tv && state === 'open');
   b.querySelector('span').textContent = tv ? ar(tvCode) : 'الشاشة';
 }
-function sendState() {
-  tv?.send({ t: 'hello', majlis: getProfile()?.majlis || '', p: shownPage, i: current });
+function stateMsg() { return { t: 'hello', majlis: getProfile()?.majlis || '', p: shownPage, i: current }; }
+function sendState() { tv?.send(stateMsg()); }
+
+// كل ما يُعرض على التلفاز: شاشة برمز، أو كروم كاست
+function display(obj) {
+  tv?.send(obj);
+  castSend(obj);
 }
+
+/* ===================== الكروم كاست (أندرويد وكروم الكمبيوتر) ===================== */
+let castSession = null;
+function castSend(obj) {
+  if (castSession) castSession.sendMessage(CAST_NS, obj).catch(() => {});
+}
+function initCast() {
+  const ctx = cast.framework.CastContext.getInstance();
+  ctx.setOptions({ receiverApplicationId: CAST_APP_ID, autoJoinPolicy: chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED });
+  const S = cast.framework.SessionState;
+  ctx.addEventListener(cast.framework.CastContextEventType.SESSION_STATE_CHANGED, (e) => {
+    if (e.sessionState === S.SESSION_STARTED || e.sessionState === S.SESSION_RESUMED) {
+      castSession = ctx.getCurrentSession();
+      castSend(stateMsg());
+      status('يُعرض الآن على التلفاز');
+    } else if (e.sessionState === S.SESSION_ENDED) {
+      castSession = null;
+      status('توقف العرض على التلفاز');
+    }
+  });
+  const showBtn = (st) => { $('cast-wrap').hidden = st === cast.framework.CastState.NO_DEVICES_AVAILABLE; };
+  ctx.addEventListener(cast.framework.CastContextEventType.CAST_STATE_CHANGED, (e) => showBtn(e.castState));
+  showBtn(ctx.getCastState());
+}
+(function loadCast() {
+  const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!CAST_APP_ID || iOS || !/Chrome/.test(navigator.userAgent)) return;
+  window.__onGCastApiAvailable = (ok) => { if (ok) initCast(); };
+  const sc = document.createElement('script');
+  sc.src = 'https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1';
+  document.head.appendChild(sc);
+})();
 function connectTv(code) {
   tv?.close();
   tvCode = code;

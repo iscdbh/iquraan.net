@@ -212,3 +212,7 @@ body.present .present-exit {
 @media (orientation: portrait) {
   body.present .mushaf-page { font-size: clamp(22px, 6.6vw, 40px); }
 }
+
+.cast-chip { padding: 4px 8px; }
+.cast-chip google-cast-launcher { display: block; width: 24px; height: 24px; --connected-color: var(--green); --disconnected-color: var(--ink); cursor: pointer; }
+.cast-chip[hidden] { display: none; }
