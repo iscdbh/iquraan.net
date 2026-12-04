@@ -104,16 +104,29 @@
 <!-- ربط شاشة المجلس -->
 <dialog id="tv-dialog">
   <form method="dialog" class="dialog-body">
-    <h2>العرض على شاشة المجلس</h2>
-    <p class="tip">١. افتح <b>iquraan.net/tv</b> على التلفزيون (من متصفحه، أو كروم كاست، أو لابتوب موصول به).<br>٢. سيظهر على الشاشة رمز من ٤ أرقام ورمز QR.<br>٣. امسح رمز QR بكاميرا الجوال، أو اكتب الرقم هنا:</p>
-    <input id="tv-code" class="code-input" inputmode="numeric" maxlength="4" placeholder="١٢٣٤" autocomplete="off">
-    <p id="tv-hint" class="hint"></p>
+    <h2>العرض على التلفاز</h2>
+    <p class="tip"><b>١. انقل شاشة الجوال إلى التلفاز:</b></p>
+    <ul class="steps">
+      <li><b>آيفون:</b> اسحب من أعلى يمين الشاشة لفتح مركز التحكم ← <b>انعكاس الشاشة</b> ← اختر التلفاز. يعمل مع Apple TV ومعظم التلفزيونات الذكية الحديثة (سامسونج، إل جي، سوني…).</li>
+      <li><b>أندرويد:</b> من الإعدادات السريعة ← <b>Smart View</b> أو <b>بث الشاشة</b> ← اختر التلفاز.</li>
+    </ul>
+    <p class="tip"><b>٢. فعّل وضع العرض</b>، ثم أدر الجوال بالعرض. تختفي الأزرار ويكبر الخط ليملأ التلفاز.</p>
+    <label class="check"><input type="checkbox" id="present-errors"> إظهار الكلمات الحمراء على التلفاز أيضاً</label>
     <div class="row">
       <button value="cancel" class="btn link">إلغاء</button>
-      <button id="tv-connect" type="button" class="btn primary">ربط</button>
+      <button id="present-on" type="button" class="btn primary">تفعيل وضع العرض</button>
     </div>
+    <details class="alt">
+      <summary>في التلفاز متصفح إنترنت؟ اربطه برمز</summary>
+      <p class="tip small">افتح <b>iquraan.net/tv</b> على التلفاز، ثم اكتب الرقم الظاهر عليه:</p>
+      <input id="tv-code" class="code-input" inputmode="numeric" maxlength="4" placeholder="١٢٣٤" autocomplete="off">
+      <p id="tv-hint" class="hint"></p>
+      <button id="tv-connect" type="button" class="btn primary">ربط</button>
+    </details>
   </form>
 </dialog>
+
+<button id="present-exit" class="present-exit" type="button" aria-label="الخروج من وضع العرض">✕</button>
 
 <!-- تحميل محرك التعرف -->
 <div id="model-overlay" class="overlay" hidden>

@@ -160,7 +160,7 @@ body {
 /* ===== النوافذ ===== */
 dialog {
   border: 0; border-radius: 18px; padding: 0;
-  width: min(92vw, 440px); background: var(--page); color: var(--ink);
+  width: min(92vw, 440px); max-height: 92dvh; overflow: auto; background: var(--page); color: var(--ink);
 }
 dialog::backdrop { background: rgba(29, 43, 39, .45); }
 .dialog-body { padding: 22px; text-align: right; }
@@ -182,3 +182,33 @@ dialog::backdrop { background: rgba(29, 43, 39, .45); }
 .overlay[hidden] { display: none; }
 
 .heard { margin: 0; font-size: 12px; color: var(--muted); opacity: .8; text-align: center; max-width: 680px; min-height: 1em; }
+
+/* ===== نافذة التلفاز ===== */
+.steps { margin: 0 0 12px; padding-inline-start: 18px; line-height: 1.8; font-size: 15px; }
+.steps li { margin-bottom: 6px; }
+.check { display: flex !important; align-items: center; gap: 8px; font-weight: 400 !important; font-size: 14px; }
+.alt { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+.alt summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+
+/* ===== وضع العرض: يُنقل إلى التلفاز بانعكاس الشاشة ===== */
+.present-exit { display: none; }
+body.present .tools, body.present.listening .controls, body.present .page-foot, body.present .subbar, body.present .heard { display: none; }
+body.present .topbar { position: static; padding: 6px 2vw; font-size: clamp(14px, 3.2vh, 26px); }
+body.present .live { font-size: inherit; }
+body.present .mushaf-wrap { padding: 1vh 2vw; }
+body.present .mushaf-page {
+  max-width: none; border: 0; box-shadow: none; background: transparent;
+  padding: 1vh 2vw 4vh;
+  font-size: clamp(22px, 6.5vh, 64px);
+  line-height: 2.05;
+}
+body.present.hide-errors .w.wrong { color: inherit; }
+body.present .present-exit {
+  display: grid; place-items: center;
+  position: fixed; bottom: 10px; left: 10px; z-index: 30;
+  width: 34px; height: 34px; border-radius: 50%;
+  border: 1px solid var(--line); background: var(--page); color: var(--muted); opacity: .45;
+}
+@media (orientation: portrait) {
+  body.present .mushaf-page { font-size: clamp(22px, 6.6vw, 40px); }
+}

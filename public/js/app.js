@@ -104,7 +104,10 @@ function renderPage(p) {
   highlight();
 }
 
-function highlight() { markCurrent($('page'), current); }
+function highlight() {
+  const present = document.body.classList.contains('present');
+  markCurrent($('page'), current, true, present ? [innerHeight * 0.15, innerHeight * 0.3] : [70, 140]);
+}
 
 function setWrong(i, on) {
   if (on) wrong.add(i); else wrong.delete(i);
@@ -280,6 +283,7 @@ async function startLive() {
   // نغلق ميكروفون الاختبار حتى يتسلم محرك التعرف الصوت
   stream?.getTracks().forEach((t) => t.stop()); stream = null;
   listening = true; lostCount = 0; liveRestarts = 0;
+  document.body.classList.add('listening');
   $('mic').classList.add('on');
   status(current < 0 ? 'ابدأ التلاوة من أي موضع… سيفتح المصحف على الصفحة تلقائياً' : 'نستمع…');
   debug('');
@@ -355,6 +359,7 @@ function ensureModel() {
 
 async function startListening() {
   listening = true; ringLen = 0; lostCount = 0;
+  document.body.classList.add('listening');
   $('mic').classList.add('on');
   status(current < 0 ? 'ابدأ التلاوة من أي موضع… سيفتح المصحف على الصفحة تلقائياً' : 'نستمع…');
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* */ }
@@ -363,6 +368,7 @@ async function startListening() {
 
 function stopListening() {
   listening = false;
+  document.body.classList.remove('listening');
   if (rec) { rec.onend = null; try { rec.abort(); } catch { /* */ } rec = null; }
   clearInterval(tickTimer);
   $('mic').classList.remove('on');
@@ -471,6 +477,21 @@ function disconnectTv() {
   paintTvBtn();
   status('تم فصل شاشة المجلس');
 }
+/* وضع العرض: للتلفاز عبر انعكاس الشاشة */
+function setPresent(on) {
+  document.body.classList.toggle('present', on);
+  document.body.classList.toggle('hide-errors', on && !$('present-errors').checked);
+  try { localStorage.setItem('iquraan.presentErrors', $('present-errors').checked ? '1' : '0'); } catch { /* */ }
+  setTimeout(highlight, 50);
+}
+try { $('present-errors').checked = localStorage.getItem('iquraan.presentErrors') === '1'; } catch { /* */ }
+$('present-on').addEventListener('click', () => {
+  $('tv-dialog').close();
+  setPresent(true);
+  if (!listening) status('');
+});
+$('present-exit').addEventListener('click', () => setPresent(false));
+
 $('tv-btn').addEventListener('click', () => {
   if (tv) { if (confirm('فصل شاشة المجلس؟')) disconnectTv(); return; }
   $('tv-code').value = '';
