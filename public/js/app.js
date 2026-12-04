@@ -283,6 +283,10 @@ $('mic-start').addEventListener('click', async (e) => {
 });
 
 /* ===== محرك Tilawa: تتبع وكشف أخطاء داخل الجهاز ===== */
+try { $('full-model').checked = localStorage.getItem('iquraan.fullModel') === '1'; } catch { /* */ }
+$('full-model').addEventListener('change', () => {
+  try { localStorage.setItem('iquraan.fullModel', $('full-model').checked ? '1' : '0'); } catch { /* */ }
+});
 let tilawaMod = null, tilawaSync = null, tilawa = null, tSession = null, tMic = null;
 const shownErrors = new Map(); // رقم الخطأ ← موضع الكلمة
 function tilawaLib() {
@@ -293,6 +297,8 @@ function tilawaLib() {
 setTimeout(() => { tilawaLib().catch(() => {}); }, 1500);
 
 async function loadTilawa() {
+  const tier = $('full-model').checked ? 'full' : 'lite';
+  if (tilawa && tilawa.model.tier !== tier) { try { await tilawa.dispose(); } catch { /* */ } tilawa = null; }
   if (tilawa) return tilawa;
   const { createTilawa } = await tilawaLib();
   const ov = $('model-overlay');
@@ -307,11 +313,13 @@ async function loadTilawa() {
       : `${STAGE[p.stage] || ''} ${ar(pct)}٪` + (p.total ? ` — ${ar(Math.round(p.total / 1e6))} ميغابايت` : '');
   };
   const base = location.origin + '/tilawa/v2/';
+  // الافتراضي: النموذج الخفيف (٢٥ ميغابايت). الكامل اختياري من نافذة الميكروفون
+  const wantFull = $('full-model').checked;
   try {
     try {
-      tilawa = await createTilawa({ assetBase: base, tier: 'full', onProgress });
+      tilawa = await createTilawa({ assetBase: base, tier: wantFull ? 'full' : 'lite', onProgress });
     } catch (err) {
-      // الجهاز لا يتحمل النموذج الكامل: نستخدم الخفيف
+      if (!wantFull) throw err;
       debug('النموذج الكامل لم يعمل على هذا الجهاز، نستخدم الخفيف');
       tilawa = await createTilawa({ assetBase: base, tier: 'lite', onProgress });
     }
