@@ -144,6 +144,8 @@ $('prev-page').addEventListener('click', () => turnPage(shownPage - 1));
 
 function openRead(p) {
   show('screen-read');
+  // نجهز المحرك في الخلفية من الآن، حتى يكون جاهزاً عند الضغط على الميكروفون
+  setTimeout(() => { loadTilawa().then(() => { if (!listening) debug(''); }).catch(() => {}); }, 1200);
   const fromQr = new URLSearchParams(location.search).get('tv');
   if (fromQr && /^\d{4}$/.test(fromQr) && !tv) { connectTv(fromQr); history.replaceState(null, '', '/'); }
   $('live-name').textContent = p.majlis;
@@ -283,10 +285,13 @@ $('mic-start').addEventListener('click', async (e) => {
 });
 
 /* ===== محرك Tilawa: تتبع وكشف أخطاء داخل الجهاز ===== */
-try { $('full-model').checked = localStorage.getItem('iquraan.fullModel') === '1'; } catch { /* */ }
-$('full-model').addEventListener('change', () => {
-  try { localStorage.setItem('iquraan.fullModel', $('full-model').checked ? '1' : '0'); } catch { /* */ }
-});
+// النموذج الكامل اختياري لمن يفتح الموقع بالرابط ?model=full (يُحفظ)، والافتراضي الخفيف
+let wantFull = false;
+try {
+  const m = new URLSearchParams(location.search).get('model');
+  if (m) localStorage.setItem('iquraan.fullModel', m === 'full' ? '1' : '0');
+  wantFull = localStorage.getItem('iquraan.fullModel') === '1';
+} catch { /* */ }
 let tilawaMod = null, tilawaSync = null, tilawa = null, tSession = null, tMic = null;
 const shownErrors = new Map(); // رقم الخطأ ← موضع الكلمة
 function tilawaLib() {
@@ -296,25 +301,26 @@ function tilawaLib() {
 // نبدأ تحميل المكتبة مبكراً حتى تكون جاهزة عند الضغط
 setTimeout(() => { tilawaLib().catch(() => {}); }, 1500);
 
-async function loadTilawa() {
-  const tier = $('full-model').checked ? 'full' : 'lite';
+let tilawaLoading = null;
+function loadTilawa() {
+  if (!tilawaLoading) tilawaLoading = loadTilawaOnce().catch((e) => { tilawaLoading = null; throw e; });
+  return tilawaLoading;
+}
+async function loadTilawaOnce() {
+  const tier = wantFull ? 'full' : 'lite';
   if (tilawa && tilawa.model.tier !== tier) { try { await tilawa.dispose(); } catch { /* */ } tilawa = null; }
   if (tilawa) return tilawa;
   const { createTilawa } = await tilawaLib();
-  const ov = $('model-overlay');
-  ov.hidden = false;
-  $('model-bar').style.width = '0%';
-  $('model-text').textContent = 'جارٍ التحميل…';
-  const STAGE = { model: 'النموذج', reference: 'نص المصحف', runtime: 'المحرك' };
+  // تجهيز هادئ في الخلفية: سطر صغير فقط، بلا نافذة
+  const STAGE = { model: 'المحرك', reference: 'المصحف', runtime: 'المحرك' };
   const onProgress = (p) => {
+    if (p.fromCache) return;
     const pct = Math.round((p.fraction || 0) * 100);
-    $('model-bar').style.width = pct + '%';
-    $('model-text').textContent = p.fromCache ? 'يُحمَّل من الجهاز…'
-      : `${STAGE[p.stage] || ''} ${ar(pct)}٪` + (p.total ? ` — ${ar(Math.round(p.total / 1e6))} ميغابايت` : '');
+    if (pct < 100) debug(`تجهيز ${STAGE[p.stage] || 'المحرك'} لأول مرة… ${ar(pct)}٪`);
   };
+  const ov = { hidden: true };
   const base = location.origin + '/tilawa/v2/';
   // الافتراضي: النموذج الخفيف (٢٥ ميغابايت). الكامل اختياري من نافذة الميكروفون
-  const wantFull = $('full-model').checked;
   try {
     try {
       tilawa = await createTilawa({ assetBase: base, tier: wantFull ? 'full' : 'lite', onProgress });
