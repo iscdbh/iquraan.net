@@ -145,7 +145,7 @@ $('prev-page').addEventListener('click', () => turnPage(shownPage - 1));
 function openRead(p) {
   show('screen-read');
   // نجهز المحرك في الخلفية من الآن، حتى يكون جاهزاً عند الضغط على الميكروفون
-  setTimeout(() => { loadTilawa().then(() => { if (!listening) debug(''); }).catch(() => {}); }, 1200);
+  setTimeout(() => { loadTilawa().then(() => { if (!listening) debug(devMode ? 'وضع التجربة: عند إيقاف الميكروفون يُحفظ ملف لإرساله' : ''); }).catch(() => {}); }, 1200);
   const fromQr = new URLSearchParams(location.search).get('tv');
   if (fromQr && /^\d{4}$/.test(fromQr) && !tv) { connectTv(fromQr); history.replaceState(null, '', '/'); }
   $('live-name').textContent = p.majlis;
@@ -285,6 +285,15 @@ $('mic-start').addEventListener('click', async (e) => {
 });
 
 /* ===== محرك Tilawa: تتبع وكشف أخطاء داخل الجهاز ===== */
+// وضع التطوير (?debug=1): يسجل ما سمعه المحرك من حروف وحركات لتحليله وتطوير فحص أواخر الكلمات
+let devMode = false;
+try {
+  const d = new URLSearchParams(location.search).get('debug');
+  if (d !== null) localStorage.setItem('iquraan.debug', d === '0' ? '0' : '1');
+  devMode = localStorage.getItem('iquraan.debug') === '1';
+} catch { /* */ }
+const devEvents = [];
+
 // النموذج الكامل اختياري لمن يفتح الموقع بالرابط ?model=full (يُحفظ)، والافتراضي الخفيف
 let wantFull = false;
 try {
@@ -323,11 +332,11 @@ async function loadTilawaOnce() {
   // الافتراضي: النموذج الخفيف (٢٥ ميغابايت). الكامل اختياري من نافذة الميكروفون
   try {
     try {
-      tilawa = await createTilawa({ assetBase: base, tier: wantFull ? 'full' : 'lite', onProgress });
+      tilawa = await createTilawa({ assetBase: base, tier: wantFull ? 'full' : 'lite', onProgress, recordEvidence: devMode });
     } catch (err) {
       if (!wantFull) throw err;
       debug('النموذج الكامل لم يعمل على هذا الجهاز، نستخدم الخفيف');
-      tilawa = await createTilawa({ assetBase: base, tier: 'lite', onProgress });
+      tilawa = await createTilawa({ assetBase: base, tier: 'lite', onProgress, recordEvidence: devMode });
     }
   } finally {
     ov.hidden = true;
@@ -362,6 +371,7 @@ async function startTilawa(prepared) {
 }
 
 function onTilawaEvent(e) {
+  if (devMode && e.type !== 'capabilities') devEvents.push(e);
   if (e.type === 'position') {
     if (e.state === 'ambiguous') { status('هذه الآية تتكرر في أكثر من موضع… تابع القراءة'); return; }
     if (e.state === 'lost' && current >= 0) { status('نبحث عن موضع القراءة…'); return; }
@@ -480,7 +490,10 @@ async function startListening() {
 
 function stopListening() {
   listening = false;
-  if (tMic) { const m = tMic; tMic = null; m.stop().catch(() => {}); tSession = null; }
+  if (tMic) {
+    const m = tMic, sess = tSession; tMic = null; tSession = null;
+    m.stop().then(() => { if (devMode) exportDev(sess); }).catch(() => {});
+  }
   document.body.classList.remove('listening');
   if (rec) { rec.onend = null; try { rec.abort(); } catch { /* */ } rec = null; }
   clearInterval(tickTimer);
@@ -547,6 +560,31 @@ function handleHeard(text) {
   if (++lostCount >= 3) {
     const g = quran.locate(heard);
     if (g && !g.ambiguous) { lostCount = 0; checkedUpTo = g.end; moveTo(g.end); }
+  }
+}
+
+/* ===================== تصدير تسجيل التطوير ===================== */
+async function exportDev(sess) {
+  try {
+    const data = {
+      v: 1, at: new Date().toISOString(), ua: navigator.userAgent,
+      model: tilawa?.model, events: devEvents.splice(0), evidence: sess.evidence(),
+    };
+    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    const name = 'iquraan-test-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.json';
+    const file = new File([blob], name, { type: 'application/json' });
+    let shared = false;
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: 'تسجيل تجربة آي قرآن' }); shared = true; } catch { /* نحمّله بدلاً من ذلك */ }
+    }
+    if (!shared) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    }
+    status('حُفظ ملف التجربة: أرسله في المحادثة');
+  } catch (err) {
+    status('تعذر حفظ ملف التجربة: ' + (err?.message || err));
   }
 }
 
