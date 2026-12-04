@@ -306,6 +306,9 @@ try {
   wantFull = localStorage.getItem('iquraan.fullModel') === '1';
 } catch { /* */ }
 let tilawaMod = null, tilawaSync = null, tilawa = null, tSession = null, tMic = null;
+let watchList = [];
+fetch('/data/watch.json').then((r) => r.json()).then((l) => { watchList = l; if (pron) pron.setWatch(l); }).catch(() => {});
+const newPron = () => { const p = new PronChecker(pronRef); p.setWatch(watchList); return p; };
 let pronRef = null, pron = null, asm = null, evTimer = 0, evSeen = 0, lastLock = -1, lockStreak = 0, pendingSkip = null;
 const lockLog = (window.__iqLocks = []);
 const shownErrors = new Map(); // رقم الخطأ ← موضع الكلمة
@@ -356,13 +359,13 @@ async function startTilawa(prepared) {
     return false;
   }
   tSession = tilawa.startFreeRecitation({ confirm: { after: 'next-word' } });
-  pron = pronRef ? new PronChecker(pronRef) : null;
+  pron = pronRef ? newPron() : null;
   asm = new WordAssembler(); evSeen = 0; lastLock = -1; lockStreak = 0; pendingSkip = null;
   tSession.subscribe(onTilawaEvent);
   // نقرأ ما سمعه المحرك من حروف وحركات أولاً بأول، ونجمعه كلمات
   clearInterval(evTimer);
   evTimer = setInterval(() => {
-    if (!pron && pronRef) pron = new PronChecker(pronRef);
+    if (!pron && pronRef) pron = newPron();
     if (!tSession || !pron) return;
     let ev; try { ev = tSession.evidence(); } catch { return; }
     for (; evSeen < ev.length; evSeen++) {
@@ -424,7 +427,7 @@ function onTilawaEvent(e) {
         const W = pron.words[r.g];
         const di = quran.wordAt({ surah: W.s, ayah: W.a, word: W.w });
         if (di < 0) continue;
-        if (r.flag) setWrong(di, true, { type: 'خطأ في النطق', heard: phonemesToArabic(r.heard) });
+        if (r.flag) setWrong(di, true, { type: r.kind === 'watch' ? 'خطأ في الحركة (خطأ شائع)' : 'خطأ في النطق', heard: phonemesToArabic(r.heard) });
         else if (r.cleared) setWrong(di, false);
       }
     }

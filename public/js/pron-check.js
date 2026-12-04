@@ -21,6 +21,20 @@ function tokens(s) {
 // كلمات الاستعاذة والبسملة كما ينطقها المحرك: لا نحاسب عليها
 const OPENING = new Set(['ءaعUذu', 'ءaعUذ', 'بiلAهi', 'مiنa', 'شaيطAنi', 'رaجIمi', 'رaجIم', 'بiسمi', 'لAهi', 'رaحمAنi', 'رaحIمi', 'رaحIم']);
 
+// الحركة الأخيرة لا تُحاسب هنا (تتغير بالوقف والوصل ويصعب سماعها)
+const core = (x) => x.replace(/[aiuں]+$/, '');
+const skel = (x) => x.replace(/[aiuAIUں~]/g, '');
+// نفس هيكل الحروف، وفرق حركة أو حركتين في داخل الكلمة
+function vowelSlip(heard, forms) {
+  const h = core(heard);
+  const cores = forms.map(core);
+  if (cores.includes(h)) return false;
+  const sk = skel(h);
+  const same = cores.filter((f) => skel(f) === sk);
+  if (!same.length) return false;
+  return Math.min(...same.map((f) => lev(h, f))) <= 2;
+}
+
 export class PronChecker {
   constructor(ref) {
     this.words = []; // {s, a, w, forms:[...], first, last}
@@ -36,6 +50,14 @@ export class PronChecker {
     this.pos = -1;           // آخر كلمة ثبتها المتتبع
     this.flagged = new Map(); // رقم الكلمة ← ما سُمع
     this.pending = [];       // كلمات مسموعة تنتظر تثبيت الموضع بعدها
+    this.watch = new Set();  // كلمات الأخطاء الشائعة: نحاسب فيها على تغيّر حركة واحدة
+  }
+
+  // قائمة مواضع الأخطاء الشائعة: ['سورة:آية:كلمة', ...] أو true لمراقبة كل الكلمات (للاختبار)
+  setWatch(list) {
+    this.watchAll = list === true;
+    this.watch = new Set();
+    if (Array.isArray(list)) for (const k of list) { const g = this.key.get(k); if (g !== undefined) this.watch.add(g); }
   }
 
   index(ref) { return this.key.get(`${ref.surah}:${ref.ayah}:${ref.word}`) ?? -1; }
@@ -81,16 +103,22 @@ export class PronChecker {
       if (this.flagged.has(best.g)) { this.flagged.delete(best.g); return { ok: true, g: best.g, cleared: true }; }
       return { ok: true, g: best.g };
     }
+    if (OPENING.has(heard)) return null;
+    // موضع خطأ شائع: نفس الحروف بحركة داخلية مختلفة (مثل يَخْطِفُ بدل يَخْطَفُ)
+    if (!W.last && (this.watchAll || this.watch.has(best.g)) && vowelSlip(heard, W.forms)) return this.mark(best.g, heard, W, 'watch');
     // نفس الكلمة لكن بنطق مختلف بوضوح: فرق حرفين أو أكثر، ولا يتجاوز نصف الكلمة
     if (W.first || W.last) return null;
     if (best.d < 2 || best.rel > 0.4) return null;
-    if (OPENING.has(heard)) return null;
     // ليست كلمتين ملتصقتين
     const next = this.words[best.g + 1];
     if (next && W.forms.some((f) => next.forms.some((n) => lev(heard, f + n) <= 1))) return null;
-    if (this.flagged.has(best.g)) return null;
-    this.flagged.set(best.g, heard);
-    return { flag: true, g: best.g, heard, expected: W.conn, ref: { surah: W.s, ayah: W.a, word: W.w } };
+    return this.mark(best.g, heard, W, 'pron');
+  }
+
+  mark(g, heard, W, kind) {
+    if (this.flagged.has(g)) return null;
+    this.flagged.set(g, heard);
+    return { flag: true, g, heard, kind, expected: W.conn, ref: { surah: W.s, ayah: W.a, word: W.w } };
   }
 }
 
