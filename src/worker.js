@@ -2,7 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 
 // يخدم ملفات الموقع، ويعيد دولة الزائر، ويربط جوال القارئ بشاشة المجلس
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === '/api/country') {
       return Response.json(
@@ -16,9 +16,37 @@ export default {
       const stub = env.ROOM.get(env.ROOM.idFromName(m[1]));
       return stub.fetch(request);
     }
+    if (url.pathname.startsWith('/tilawa/v2/')) return tilawaAsset(url, env, ctx);
     return env.ASSETS.fetch(request);
   },
 };
+
+// ملفات محرك Tilawa (النموذج، المرجع، ONNX Runtime) تُخدم من موقعنا.
+// أول طلب لأي ملف ينسخه مرة واحدة من tilawa.dev، وبعدها لا نعود إليهم أبداً.
+// مسارات هذه الملفات ثابتة لا تتغير (كل إصدار جديد له مسار جديد).
+const TYPES = { onnx: 'application/octet-stream', json: 'application/json', wasm: 'application/wasm', mjs: 'text/javascript', js: 'text/javascript' };
+async function tilawaAsset(url, env, ctx) {
+  const rel = url.pathname.slice('/tilawa/v2/'.length);
+  if (!/^(models|reference|runtime)\/[A-Za-z0-9._\-\/]+$/.test(rel) || rel.includes('..')) return new Response('not found', { status: 404 });
+  const key = 'tilawa/v2/' + rel;
+  const type = TYPES[rel.split('.').pop()] || 'application/octet-stream';
+  const headers = { 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable' };
+  // ١) تخزيننا الدائم في R2 (إن وُجد)، ٢) ذاكرة Cloudflare المؤقتة، ٣) نسخة واحدة من tilawa.dev
+  if (env.BUCKET) {
+    const hit = await env.BUCKET.get(key);
+    if (hit) return new Response(hit.body, { headers: { ...headers, etag: hit.httpEtag } });
+  }
+  const cache = caches.default;
+  const cacheKey = new Request(url.origin + '/tilawa/v2/' + rel);
+  const cached = await cache.match(cacheKey);
+  if (cached) return cached;
+  const up = await fetch('https://tilawa.dev/v2/' + rel);
+  if (!up.ok) return new Response('upstream ' + up.status, { status: up.status === 404 ? 404 : 502 });
+  const bytes = await up.arrayBuffer();
+  if (env.BUCKET) ctx.waitUntil(env.BUCKET.put(key, bytes, { httpMetadata: { contentType: type } }));
+  ctx.waitUntil(cache.put(cacheKey, new Response(bytes, { headers })));
+  return new Response(bytes, { headers });
+}
 
 // غرفة واحدة لكل رمز: الشاشة تستقبل، وجوال القارئ يرسل موضع الكلمة الحالية
 export class Room extends DurableObject {

@@ -54,6 +54,8 @@ export function makeToken(text) {
 export class Quran {
   constructor(data) {
     this.surahs = data.surahs;
+    this.tilawaAlign = data.tilawaAlign || {};
+    this.verseIndex = new Map(); // "سورة:آية" ← رقم الآية في القائمة
     this.verses = [];   // {s, a, page, juz, first, last}
     this.words = [];    // {text, n, s, v, page}
     this.pageFirstWord = new Array(605).fill(-1);
@@ -68,6 +70,7 @@ export class Quran {
         this.words.push({ text: t, n: tok.n, s: tok.s, v: vi, page });
         if (this.pageFirstWord[page] < 0) this.pageFirstWord[page] = this.words.length - 1;
       }
+      this.verseIndex.set(s + ':' + a, vi);
       this.verses.push({ s, a, page, juz, first, last: this.words.length - 1 });
       this.pageVerses[page].push(vi);
     }
@@ -84,6 +87,17 @@ export class Quran {
   static async load(url = 'data/quran.json') {
     const res = await fetch(url);
     return new Quran(await res.json());
+  }
+
+  // موضع كلمة يرسلها محرك Tilawa ({surah, ayah, word} والكلمة تبدأ من 1) ← رقمها عندنا
+  wordAt(ref) {
+    if (!ref) return -1;
+    const vi = this.verseIndex.get(ref.surah + ':' + ref.ayah);
+    if (vi === undefined) return -1;
+    const v = this.verses[vi];
+    const map = this.tilawaAlign[ref.surah + ':' + ref.ayah];
+    const k = map ? (map[ref.word - 1] ?? ref.word - 1) : ref.word - 1;
+    return Math.max(v.first, Math.min(v.last, v.first + k));
   }
 
   surahName(s) {

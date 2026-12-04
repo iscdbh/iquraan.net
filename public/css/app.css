@@ -216,3 +216,7 @@ body.present .present-exit {
 .cast-chip { padding: 4px 8px; }
 .cast-chip google-cast-launcher { display: block; width: 24px; height: 24px; --connected-color: var(--green); --disconnected-color: var(--ink); cursor: pointer; }
 .cast-chip[hidden] { display: none; }
+
+.credits { text-align: center; font-size: 11px; color: var(--muted); margin: 4px 16px 10px; line-height: 1.7; }
+.credits a { color: inherit; }
+body.present .credits { display: none; }

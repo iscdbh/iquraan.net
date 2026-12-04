@@ -271,10 +271,107 @@ $('mic-start').addEventListener('click', async (e) => {
   const dlg = $('mic-dialog');
   dlg.close('ok');
   cancelAnimationFrame(meterRAF);
+  // نغلق ميكروفون الاختبار، ونجهز ميكروفون المحرك داخل ضغطة الزر نفسها (شرط في سفاري)
+  stream?.getTracks().forEach((t) => t.stop()); stream = null;
+  let prepared = null;
+  try { prepared = (tilawaSync || await tilawaLib()).prepareMicrophone(); } catch { /* المكتبة لم تُحمّل */ }
+  if (prepared && await startTilawa(prepared)) return;
+  // بديل: خدمة الإملاء في الجهاز، ثم نموذج ترتيل
   if (SpeechRec) { startLive(); return; }
   await ensureModel();
   if (modelReady) startListening();
 });
+
+/* ===== محرك Tilawa: تتبع وكشف أخطاء داخل الجهاز ===== */
+let tilawaMod = null, tilawaSync = null, tilawa = null, tSession = null, tMic = null;
+const shownErrors = new Map(); // رقم الخطأ ← موضع الكلمة
+function tilawaLib() {
+  if (!tilawaMod) tilawaMod = import('./vendor/tilawa.mjs').then((m) => (tilawaSync = m));
+  return tilawaMod;
+}
+// نبدأ تحميل المكتبة مبكراً حتى تكون جاهزة عند الضغط
+setTimeout(() => { tilawaLib().catch(() => {}); }, 1500);
+
+async function loadTilawa() {
+  if (tilawa) return tilawa;
+  const { createTilawa } = await tilawaLib();
+  const ov = $('model-overlay');
+  ov.hidden = false;
+  $('model-bar').style.width = '0%';
+  $('model-text').textContent = 'جارٍ التحميل…';
+  const STAGE = { model: 'النموذج', reference: 'نص المصحف', runtime: 'المحرك' };
+  const onProgress = (p) => {
+    const pct = Math.round((p.fraction || 0) * 100);
+    $('model-bar').style.width = pct + '%';
+    $('model-text').textContent = p.fromCache ? 'يُحمَّل من الجهاز…'
+      : `${STAGE[p.stage] || ''} ${ar(pct)}٪` + (p.total ? ` — ${ar(Math.round(p.total / 1e6))} ميغابايت` : '');
+  };
+  const base = location.origin + '/tilawa/v2/';
+  try {
+    try {
+      tilawa = await createTilawa({ assetBase: base, tier: 'full', onProgress });
+    } catch (err) {
+      // الجهاز لا يتحمل النموذج الكامل: نستخدم الخفيف
+      debug('النموذج الكامل لم يعمل على هذا الجهاز، نستخدم الخفيف');
+      tilawa = await createTilawa({ assetBase: base, tier: 'lite', onProgress });
+    }
+  } finally {
+    ov.hidden = true;
+  }
+  return tilawa;
+}
+
+async function startTilawa(prepared) {
+  try {
+    await loadTilawa();
+  } catch (err) {
+    try { prepared.release(); } catch { /* */ }
+    debug('تعذر تشغيل محرك Tilawa: ' + (err?.message || err));
+    return false;
+  }
+  tSession = tilawa.startFreeRecitation({ confirm: { after: 'next-word' } });
+  tSession.subscribe(onTilawaEvent);
+  try {
+    tMic = await tilawa.listen(tSession, { prepared });
+  } catch (err) {
+    status('لم نتمكن من الوصول إلى الميكروفون. اسمح للموقع باستخدامه من إعدادات المتصفح.');
+    tSession.dispose(); tSession = null;
+    return true;
+  }
+  listening = true; lostCount = 0;
+  document.body.classList.add('listening');
+  $('mic').classList.add('on');
+  status(current < 0 ? 'ابدأ التلاوة من أي موضع… سيفتح المصحف على الصفحة تلقائياً' : 'نستمع…');
+  debug('المحرك: ' + (tilawa.model.tier === 'full' ? 'النموذج الكامل' : 'النموذج الخفيف') + ' — داخل الجهاز');
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* */ }
+  return true;
+}
+
+function onTilawaEvent(e) {
+  if (e.type === 'position') {
+    if (e.state === 'ambiguous') { status('هذه الآية تتكرر في أكثر من موضع… تابع القراءة'); return; }
+    if (e.state === 'lost' && current >= 0) { status('نبحث عن موضع القراءة…'); return; }
+    const w = e.observed && e.observed[0];
+    if (!w || e.state !== 'locked') return;
+    const i = quran.wordAt(w.word);
+    if (i < 0) return;
+    if (current < 0) status('نتابع معكم…');
+    if (i !== current) moveTo(i);
+    return;
+  }
+  if (e.type === 'checker') {
+    // نعرض الخطأ عند تأكيده فقط، ونزيله إن صححه القارئ
+    if (e.state === 'confirmed' || (e.state === 'suspected' && e.due)) {
+      const i = quran.wordAt(e.location);
+      if (i < 0) return;
+      shownErrors.set(e.id, i);
+      if (markErrors) setWrong(i, true);
+    } else if (e.state === 'resolved' || e.state === 'uncertain') {
+      const i = shownErrors.get(e.id);
+      if (i !== undefined) { shownErrors.delete(e.id); setWrong(i, false); }
+    }
+  }
+}
 
 /* ===== التعرف اللحظي: كلمة بكلمة أثناء النطق ===== */
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -369,6 +466,7 @@ async function startListening() {
 
 function stopListening() {
   listening = false;
+  if (tMic) { const m = tMic; tMic = null; m.stop().catch(() => {}); tSession = null; }
   document.body.classList.remove('listening');
   if (rec) { rec.onend = null; try { rec.abort(); } catch { /* */ } rec = null; }
   clearInterval(tickTimer);
