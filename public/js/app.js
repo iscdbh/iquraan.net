@@ -415,6 +415,7 @@ function onTilawaEvent(e) {
       }
       lockStreak = g - lastLock === 1 ? lockStreak + 1 : (g === lastLock ? lockStreak : 0);
       lastLock = g;
+      reviewChecker(g);
       // أخطاء النطق داخل الكلمة (مثل المد بدل الشدة)
       for (const r of pron.setPosition(w.word, e.timeMs + 400)) {
         const W = pron.words[r.g];
@@ -425,188 +426,40 @@ function onTilawaEvent(e) {
         else if (r.cleared) setWrong(di, false);
       }
     }
-    if (current < 0) status('نتابع معكم…');
+    if (current < 0 || /^(نبحث|هذه الآية)/.test($('status').textContent)) status('نتابع معكم…');
     if (i !== current) moveTo(i);
     return;
   }
   if (e.type === 'checker') {
-    // نعرض الخطأ عند تأكيده فقط، ونزيله إن صححه القارئ
+    // نعرض الخطأ بعد تأكيده، ثم ننتظر أن تستمر المتابعة بعده كلمتين على الأقل
+    // (إذا قفز المتتبع بعيداً فالتأكيد كان من تثبيت خاطئ، فنتجاهله). ونزيله إن صححه القارئ.
     if (e.state === 'confirmed' || (e.state === 'suspected' && e.due)) {
-      const i = quran.wordAt(e.location);
-      if (i < 0) return;
-      shownErrors.set(e.id, i);
-      if (markErrors) setWrong(i, true);
+      const g = pron ? pron.index(e.location) : -1;
+      checkerQueue.set(e.id, { loc: e.location, g });
+      if (!pron) commitChecker(e.id);
     } else if (e.state === 'resolved' || e.state === 'uncertain') {
+      checkerQueue.delete(e.id);
       const i = shownErrors.get(e.id);
       if (i !== undefined) { shownErrors.delete(e.id); setWrong(i, false); }
     }
   }
 }
 
-/* ===== التعرف اللحظي: كلمة بكلمة أثناء النطق ===== */
-const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, liveQueued = '', liveRAF = 0, liveRestarts = 0;
-
-async function startLive() {
-  // نغلق ميكروفون الاختبار حتى يتسلم محرك التعرف الصوت
-  stream?.getTracks().forEach((t) => t.stop()); stream = null;
-  listening = true; lostCount = 0; liveRestarts = 0;
-  document.body.classList.add('listening');
-  $('mic').classList.add('on');
-  status(current < 0 ? 'ابدأ التلاوة من أي موضع… سيفتح المصحف على الصفحة تلقائياً' : 'نستمع…');
-  debug('');
-  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* */ }
-  openRec();
+const checkerQueue = new Map();
+function commitChecker(id) {
+  const q = checkerQueue.get(id);
+  checkerQueue.delete(id);
+  const i = quran.wordAt(q.loc);
+  if (i < 0) return;
+  shownErrors.set(id, i);
+  if (markErrors) setWrong(i, true);
 }
-
-function openRec() {
-  rec = new SpeechRec();
-  rec.lang = 'ar-SA';
-  rec.continuous = true;
-  rec.interimResults = true; // النتائج تصل أثناء النطق، قبل اكتمال الجملة
-  rec.maxAlternatives = 1;
-  rec.onresult = (e) => {
-    let t = '';
-    for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript + ' ';
-    // نجمع التحديثات المتلاحقة ونعالجها مرة واحدة في كل إطار عرض
-    liveQueued = t;
-    if (!liveRAF) liveRAF = requestAnimationFrame(() => { liveRAF = 0; handleHeard(liveQueued); });
-  };
-  rec.onerror = (e) => {
-    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-      stopListening();
-      status('لم يُسمح بالتعرف على الكلام. فعّل «الإملاء» (Dictation) من إعدادات الجهاز، واسمح للموقع باستخدام الميكروفون.');
-    } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
-      debug('تنبيه: ' + e.error);
-    }
-  };
-  rec.onend = () => {
-    // سفاري يوقف الاستماع بعد فترة؛ نعيد تشغيله فوراً ما دام القارئ لم يوقفه
-    if (!listening) return;
-    if (++liveRestarts > 200) { stopListening(); return; }
-    setTimeout(() => { if (listening) { try { openRec(); } catch { /* */ } } }, 120);
-  };
-  try { rec.start(); } catch (err) { debug('تنبيه: ' + err.message); }
-}
-
-function ensureModel() {
-  if (modelReady) return Promise.resolve();
-  return new Promise((resolve) => {
-    if (!worker) worker = new Worker('js/asr-worker.js', { type: 'module' });
-    const ov = $('model-overlay');
-    ov.hidden = false;
-    $('model-text').textContent = 'جارٍ التحميل…';
-    worker.onmessage = ({ data }) => {
-      if (data.type === 'progress' && data.total) {
-        const pct = Math.round((data.loaded / data.total) * 100);
-        $('model-bar').style.width = pct + '%';
-        $('model-text').textContent = `${ar(pct)}٪ — ${ar(Math.round(data.loaded / 1e6))} من ${ar(Math.round(data.total / 1e6))} ميغابايت`;
-      } else if (data.type === 'ready') {
-        modelReady = true; ov.hidden = true; device = data.device;
-        debug('المحرك جاهز (' + (device === 'webgpu' ? 'معالج الرسوميات' : 'المعالج') + ')');
-        worker.onmessage = onWorkerMessage;
-        resolve();
-      } else if (data.type === 'error') {
-        ov.hidden = true;
-        status('تعذر تحميل محرك التعرف. تأكد من الاتصال بالإنترنت ثم حاول مرة أخرى.');
-        debug('خطأ: ' + data.message);
-        worker.terminate(); worker = null;
-        resolve();
-      }
-    };
-    worker.onerror = (e) => {
-      ov.hidden = true;
-      status('توقف محرك التعرف بشكل غير متوقع. حدّث الصفحة وحاول مرة أخرى.');
-      debug('خطأ في المحرك: ' + (e.message || 'غير معروف'));
-      worker = null; modelReady = false;
-      resolve();
-    };
-    worker.postMessage({ type: 'load' });
-  });
-}
-
-async function startListening() {
-  listening = true; ringLen = 0; lostCount = 0;
-  document.body.classList.add('listening');
-  $('mic').classList.add('on');
-  status(current < 0 ? 'ابدأ التلاوة من أي موضع… سيفتح المصحف على الصفحة تلقائياً' : 'نستمع…');
-  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* */ }
-  tickTimer = setInterval(tick, 900);
-}
-
-function stopListening() {
-  listening = false;
-  clearInterval(evTimer);
-  if (tMic) {
-    const m = tMic, sess = tSession; tMic = null; tSession = null;
-    m.stop().then(() => { if (devMode) exportDev(sess); }).catch(() => {});
-  }
-  document.body.classList.remove('listening');
-  if (rec) { rec.onend = null; try { rec.abort(); } catch { /* */ } rec = null; }
-  clearInterval(tickTimer);
-  $('mic').classList.remove('on');
-  stream?.getTracks().forEach((t) => t.stop()); stream = null;
-  try { wakeLock?.release(); } catch { /* */ }
-  wakeLock = null;
-  status('توقف الاستماع. اضغط الميكروفون للمتابعة');
-}
-
-document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState === 'visible' && listening) {
-    try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* */ }
-  }
-});
-
-function tick() {
-  if (!listening || pending || !modelReady) return;
-  const silentFor = performance.now() - lastVoice;
-  if (silentFor > 4000) { ringLen = 0; debug('صمت… بانتظار التلاوة'); return; }   // صمت طويل: نبدأ مقطعاً جديداً
-  if (ringLen < SR * 1.5) return;
-  const secs = current < 0 ? MAX_SEC : 7;
-  const len = Math.min(ringLen, SR * secs);
-  const audio = ring.slice(ringLen - len, ringLen);
-  pending = true;
-  worker.postMessage({ type: 'transcribe', id: ++reqId, audio }, [audio.buffer]);
-  setTimeout(() => { pending = false; }, 8000); // أمان إن لم يصل رد
-}
-
-function onWorkerMessage({ data }) {
-  if (data.type !== 'text') return;
-  pending = false;
-  if (!listening) return;
-  if (data.error) { debug('خطأ: ' + data.error); return; }
-  handleHeard(data.text);
-}
-
-function handleHeard(text) {
-  if (!listening) return;
-  debug(text.trim() ? 'يسمع: ' + text.trim().split(/\s+/).slice(-10).join(' ') : '');
-  // البسملة والاستعاذة لا نبحث عنهما، إلا إذا كانت البسملة آية يقرؤها القارئ الآن
-  const ahead = current >= 0 ? quran.words.slice(current + 1, current + 3).map((w) => w.n) : [];
-  const heard = stripOpenings(tokenize(text), ahead.includes('بسم'));
-  if (heard.length < 2) return;
-
-  if (current < 0) {
-    const r = quran.locate(heard);
-    if (r?.ambiguous) { status('هذه الآية تتكرر في أكثر من موضع… تابع القراءة'); return; }
-    if (r) { lostCount = 0; checkedUpTo = r.end; moveTo(r.end); status('نتابع معكم…'); }
-    else status('نستمع… تابع القراءة');
-    return;
-  }
-  const r = quran.track(heard, current);
-  if (r) {
-    lostCount = 0;
-    for (const i of r.matched) { confirmed.add(i); if (wrong.has(i)) setWrong(i, false); }
-    if (r.end - current > 12 || r.end < checkedUpTo - 12) checkedUpTo = r.end; // قفزة كبيرة: لا نحاسب على ما بينهما
-    else if (markErrors) checkSkipped(r.end - 3);
-    else checkedUpTo = Math.max(checkedUpTo, r.end - 3);
-    if (r.end !== current) moveTo(r.end);
-    return;
-  }
-  // فقدنا الموضع: ربما انتقل القارئ إلى موضع آخر
-  if (++lostCount >= 3) {
-    const g = quran.locate(heard);
-    if (g && !g.ambiguous) { lostCount = 0; checkedUpTo = g.end; moveTo(g.end); }
+// يُستدعى مع كل تثبيت موضع جديد
+function reviewChecker(g) {
+  for (const [id, q] of checkerQueue) {
+    if (q.g < 0) { commitChecker(id); continue; }
+    if (Math.abs(g - q.g) > 12) checkerQueue.delete(id);       // قفزة بعيدة: تأكيد غير موثوق
+    else if (g >= q.g + 2 && lockStreak >= 2) commitChecker(id); // القارئ استمر بعد الكلمة
   }
 }
 
