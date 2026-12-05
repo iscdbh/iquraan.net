@@ -308,7 +308,9 @@ try {
 let tilawaMod = null, tilawaSync = null, tilawa = null, tSession = null, tMic = null;
 let watchList = [];
 fetch('/data/watch.json').then((r) => r.json()).then((l) => { watchList = l; if (pron) pron.setWatch(l); }).catch(() => {});
-const newPron = () => { const p = new PronChecker(pronRef); p.setWatch(watchList); return p; };
+let wordProfile = null;
+fetch('/data/profile.json').then((r) => r.json()).then((p) => { wordProfile = p; if (pron) pron.setProfile(p); }).catch(() => {});
+const newPron = () => { const p = new PronChecker(pronRef); p.setWatch(watchList); p.setProfile(wordProfile); return p; };
 let pronRef = null, pron = null, asm = null, evTimer = 0, evSeen = 0, lastLock = -1, lockStreak = 0, pendingSkip = null;
 const lockLog = (window.__iqLocks = []);
 const shownErrors = new Map(); // رقم الخطأ ← موضع الكلمة
@@ -427,7 +429,7 @@ function onTilawaEvent(e) {
         const W = pron.words[r.g];
         const di = quran.wordAt({ surah: W.s, ayah: W.a, word: W.w });
         if (di < 0) continue;
-        if (r.flag) setWrong(di, true, { type: r.kind === 'watch' ? 'خطأ في الحركة (خطأ شائع)' : 'خطأ في النطق', heard: phonemesToArabic(r.heard) });
+        if (r.flag) setWrong(di, true, { type: r.kind === 'watch' ? 'خطأ في الحركة (خطأ شائع)' : r.kind === 'vowel' ? 'خطأ في الحركة' : 'خطأ في النطق', heard: phonemesToArabic(r.heard) });
         else if (r.cleared) setWrong(di, false);
       }
     }

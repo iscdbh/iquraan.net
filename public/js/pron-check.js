@@ -35,6 +35,20 @@ function vowelSlip(heard, forms) {
   return Math.min(...same.map((f) => lev(h, f))) <= 2;
 }
 
+// حركة واحدة داخل الكلمة استُبدلت بأخرى (فتحة/كسرة/ضمة أو مدّها)، والحروف كما هي
+const VOW = new Set(['a', 'i', 'u', 'A', 'I', 'U']);
+function vowelSwap(heard, forms) {
+  const h = [...core(heard)];
+  for (const f of forms) {
+    const c = [...core(f)];
+    if (c.length !== h.length) continue;
+    let diff = 0, ok = true;
+    for (let i = 0; i < c.length; i++) if (c[i] !== h[i]) { diff++; if (!VOW.has(c[i]) || !VOW.has(h[i])) ok = false; }
+    if (diff === 1 && ok) return true;
+  }
+  return false;
+}
+
 export class PronChecker {
   constructor(ref) {
     this.words = []; // {s, a, w, forms:[...], first, last}
@@ -58,6 +72,18 @@ export class PronChecker {
     this.watchAll = list === true;
     this.watch = new Set();
     if (Array.isArray(list)) for (const k of list) { const g = this.key.get(k); if (g !== undefined) this.watch.add(g); }
+  }
+
+  // ملف الكلمات من تحليل تلاوة الحصري: كلمات يسمعها المحرك بدقة (نحاسب فيها على الحركة)، وصيغ إضافية صحيحة
+  setProfile(p) {
+    if (!p || p.n !== this.words.length) return;
+    const bin = atob(p.reliable);
+    this.reliable = new Uint8Array(this.words.length);
+    for (let g = 0; g < this.words.length; g++) this.reliable[g] = (bin.charCodeAt(g >> 3) >> (g & 7)) & 1;
+    for (const [k, alt] of Object.entries(p.extra || {})) {
+      const g = this.key.get(k);
+      if (g !== undefined) for (const f of alt) if (!this.words[g].forms.includes(f)) this.words[g].forms.push(f);
+    }
   }
 
   index(ref) { return this.key.get(`${ref.surah}:${ref.ayah}:${ref.word}`) ?? -1; }
@@ -106,6 +132,8 @@ export class PronChecker {
     if (OPENING.has(heard)) return null;
     // موضع خطأ شائع: نفس الحروف بحركة داخلية مختلفة (مثل يَخْطِفُ بدل يَخْطَفُ)
     if (!W.last && (this.watchAll || this.watch.has(best.g)) && vowelSlip(heard, W.forms)) return this.mark(best.g, heard, W, 'watch');
+    // كلمة يسمعها المحرك بدقة في تلاوة الحصري: استبدال حركة بحركة داخلها خطأ واضح
+    if (!W.last && this.reliable?.[best.g] && vowelSwap(heard, W.forms)) return this.mark(best.g, heard, W, 'vowel');
     // نفس الكلمة لكن بنطق مختلف بوضوح: فرق حرفين أو أكثر، ولا يتجاوز نصف الكلمة
     if (W.first || W.last) return null;
     if (best.d < 2 || best.rel > 0.4) return null;
