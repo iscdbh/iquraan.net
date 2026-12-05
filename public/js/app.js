@@ -1,5 +1,5 @@
 import { Quran, tokenize, stripOpenings } from './quran.js';
-import { renderMushafPage, markCurrent, ar, connectRoom } from './mushaf.js';
+import { renderMushafPage, markCurrent, ar, connectRoom, pageFlip, zoomOn } from './mushaf.js';
 import { CAST_APP_ID, CAST_NS } from './config.js';
 import { PronChecker, WordAssembler } from './pron-check.js';
 
@@ -99,16 +99,24 @@ function renderPage(p) {
   p = Math.max(1, Math.min(604, p));
   shownPage = p;
   try { localStorage.setItem(PAGE_KEY, p); } catch { /* */ }
-  const first = renderMushafPage($('page'), quran, p, markErrors ? wrong : null);
-  $('meta-surah').textContent = 'سورة ' + quran.surahName(first.s);
-  $('meta-juz').textContent = 'الجزء ' + ar(first.juz);
-  $('page-no').textContent = ar(p);
+  renderMushafPage($('page'), quran, p, markErrors ? wrong : null);
+  if (document.activeElement !== $('page-no')) $('page-no').value = ar(p);
   highlight();
+}
+
+// اسم السورة والجزء في رأس الصفحة: سورة الكلمة الحالية إن كانت في الصفحة، وإلا أول آية فيها
+function paintHead() {
+  const v = current >= 0 && quran.words[current].page === shownPage
+    ? quran.verses[quran.words[current].v]
+    : quran.verses[quran.pageVerses[shownPage][0]];
+  $('meta-surah').textContent = 'سورة ' + quran.surahName(v.s);
+  $('meta-juz').textContent = 'الجزء ' + ar(v.juz);
 }
 
 function highlight() {
   const present = document.body.classList.contains('present');
   markCurrent($('page'), current, true, present ? [innerHeight * 0.15, innerHeight * 0.3] : [70, 140]);
+  paintHead();
 }
 
 const errorInfo = new Map(); // موضع الكلمة ← نوع الخطأ وما سُمع
@@ -116,7 +124,7 @@ function setWrong(i, on, info) {
   if (on) { wrong.add(i); errorInfo.set(i, { type: 'كلمة متجاوزة', ...(errorInfo.get(i) || {}), ...(info || {}), t: Date.now() }); }
   else { wrong.delete(i); errorInfo.delete(i); }
   paintErrorCount();
-  const el = document.querySelector(`.w[data-i="${i}"]`);
+  const el = document.querySelector(`#page .w[data-i="${i}"]`);
   if (el) el.classList.toggle('wrong', on && markErrors);
 }
 
@@ -130,21 +138,123 @@ function checkSkipped(upTo) {
   if (upTo > checkedUpTo) checkedUpTo = upTo;
 }
 
+/* ===== الانتقال بين الصفحات: تقليب ثلاثي الأبعاد، ثم تقريب على موضع القراءة ===== */
+let flipping = null, nextGo = null;
+function goPage(p, zoom = false) {
+  p = Math.max(1, Math.min(604, p));
+  if (flipping) { nextGo = { p, zoom: zoom || (nextGo && nextGo.zoom) }; return; }
+  if (p === shownPage) { highlight(); if (zoom) arrive(); return; }
+  const dir = p > shownPage ? 1 : -1;
+  const count = Math.abs(p - shownPage);
+  const top = $('book').getBoundingClientRect().top;
+  if (top < 0) window.scrollBy({ top: top - 70 });
+  flipping = pageFlip($('flip-stage'), $('sheet'), dir, count, () => renderPage(p)).then(() => {
+    flipping = null;
+    const n = nextGo; nextGo = null;
+    if (n && n.p !== shownPage) goPage(n.p, n.zoom || zoom);
+    else if (zoom || (n && n.zoom)) arrive();
+  });
+}
+// وصول إلى موضع القراءة بعد البحث: نُظهر الكلمة ثم نقرّب عليها ونبتعد
+function arrive() {
+  const el = document.querySelector('#page .w.cur');
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  const off = r.top < 90 || r.bottom > innerHeight - 160;
+  if (off) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  setTimeout(() => zoomOn($('sheet'), el), off ? 450 : 60);
+}
+
 function moveTo(i) {
+  // وصول بعد بحث: أول تثبيت، أو قفزة بعيدة عن الموضع السابق
+  const far = current < 0 || Math.abs(i - current) > 40;
   current = i;
   display({ t: 'pos', i, majlis: getProfile()?.majlis || '' });
   const p = quran.words[i].page;
-  if (p !== shownPage) { renderPage(p); window.scrollTo({ top: 0 }); }
-  highlight();
+  if (p !== shownPage || far) goPage(p, far);
+  else highlight();
 }
 
 function turnPage(p) {
-  renderPage(p);
-  window.scrollTo({ top: 0 });
-  display({ t: 'page', p: shownPage, majlis: getProfile()?.majlis || '' });
+  goPage(p);
+  display({ t: 'page', p: Math.max(1, Math.min(604, p)), majlis: getProfile()?.majlis || '' });
 }
 $('next-page').addEventListener('click', () => turnPage(shownPage + 1));
 $('prev-page').addEventListener('click', () => turnPage(shownPage - 1));
+
+// رقم الصفحة: اكتب أي رقم فينتقل المصحف إليه مباشرة
+const toLatin = (t) => t.replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, (d) => d.charCodeAt(0) - 0x6F0).replace(/\D/g, '');
+let pageTimer = 0;
+$('page-no').addEventListener('focus', (e) => { e.target.placeholder = ar(shownPage); e.target.value = ''; });
+$('page-no').addEventListener('input', (e) => {
+  const n = parseInt(toLatin(e.target.value), 10);
+  clearTimeout(pageTimer);
+  if (n >= 1 && n <= 604) pageTimer = setTimeout(() => turnPage(n), 450);
+});
+$('page-no').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+$('page-no').addEventListener('blur', (e) => {
+  const n = parseInt(toLatin(e.target.value), 10);
+  if (n >= 1 && n <= 604 && n !== shownPage) { clearTimeout(pageTimer); turnPage(n); }
+  e.target.value = ar(n >= 1 && n <= 604 ? n : shownPage);
+});
+
+// قائمة السور وقائمة الأجزاء
+function fillSurahs() {
+  const list = $('surah-list');
+  if (list.childElementCount) return;
+  const frag = document.createDocumentFragment();
+  for (let s = 1; s <= 114; s++) {
+    const li = document.createElement('li');
+    li.dataset.s = s;
+    li.dataset.q = toLatin(String(s)) + ' ' + quran.surahName(s).replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '');
+    li.innerHTML = `<span class="num">${ar(s)}</span><span class="name"></span><span class="pg">ص ${ar(quran.surahPage[s])}</span>`;
+    li.querySelector('.name').textContent = quran.surahName(s);
+    frag.appendChild(li);
+  }
+  list.appendChild(frag);
+}
+$('surah-btn').addEventListener('click', () => {
+  fillSurahs();
+  const cur = quran.verses[quran.pageVerses[shownPage][0]].s;
+  $('surah-filter').value = '';
+  for (const li of $('surah-list').children) { li.hidden = false; li.classList.toggle('on', +li.dataset.s === cur); }
+  $('surah-dialog').showModal();
+  $('surah-list').querySelector('.on')?.scrollIntoView({ block: 'center' });
+});
+$('surah-filter').addEventListener('input', (e) => {
+  const q = toLatin(e.target.value) || e.target.value.replace(/[\u064B-\u065F\u0670]/g, '').replace(/^(سورة|سوره)\s*/, '').trim();
+  const norm = (t) => t.replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+  for (const li of $('surah-list').children) li.hidden = !!q && !norm(li.dataset.q).includes(norm(q));
+});
+$('surah-list').addEventListener('click', (e) => {
+  const li = e.target.closest('li');
+  if (!li) return;
+  $('surah-dialog').close();
+  turnPage(quran.surahPage[+li.dataset.s]);
+});
+$('juz-btn').addEventListener('click', () => {
+  const grid = $('juz-grid');
+  if (!grid.childElementCount) {
+    for (let j = 1; j <= 30; j++) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.dataset.j = j;
+      b.innerHTML = `<b>${ar(j)}</b><small>ص ${ar(quran.juzPage[j])}</small>`;
+      grid.appendChild(b);
+    }
+  }
+  const cur = quran.verses[quran.pageVerses[shownPage][0]].juz;
+  for (const b of grid.children) b.classList.toggle('on', +b.dataset.j === cur);
+  $('juz-dialog').showModal();
+});
+$('juz-grid').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  $('juz-dialog').close();
+  turnPage(quran.juzPage[+b.dataset.j]);
+});
+for (const id of ['surah-dialog', 'juz-dialog']) {
+  $(id).addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+}
 
 function openRead(p) {
   show('screen-read');
@@ -371,7 +481,7 @@ async function startTilawa(prepared) {
     if (!tSession || !pron) return;
     let ev; try { ev = tSession.evidence(); } catch { return; }
     for (; evSeen < ev.length; evSeen++) {
-      asm.push(ev[evSeen].phonemes, (text, conf, start, end) => pron.hear(text, conf, end * 40));
+      asm.push(ev[evSeen].phonemes, (text, conf, start, end) => { noteOpening(text); pron.hear(text, conf, end * 40); });
     }
   }, 600);
   try {
@@ -450,6 +560,36 @@ function onTilawaEvent(e) {
       if (i !== undefined) { shownErrors.delete(e.id); setWrong(i, false); }
     }
   }
+}
+
+/* ===== الاستعاذة والبسملة: المحرك يتجاوزهما في البحث، ونُظهر للقارئ أننا سمعناهما ===== */
+const skel = (t) => t.replace(/[aiuAIUں~]/g, '');
+let openingWords = [], openingTimer = 0;
+function noteOpening(text) {
+  openingWords.push(skel(text));
+  if (openingWords.length > 7) openingWords.shift();
+  const w = openingWords;
+  const find = (re, from = 0) => { for (let k = from; k < w.length; k++) if (re.test(w[k])) return k; return -1; };
+  // أعوذ بالله من الشيطان الرجيم (ولا نخلطها بـ«أعوذ بالله أن أكون» أو «فاستعذ بالله»)
+  const a = find(/^ء?عو?ذ/);
+  if (a >= 0 && find(/شيطن|شطن|رجم/, a + 1) >= 0) { showOpening('الاستعاذة'); openingWords = []; return; }
+  // بسم الله الرحمن الرحيم — إلا في سورة النمل (إنه من سليمان وإنه بسم الله…) فهي من الآية
+  const b = find(/^بسم/);
+  if (b >= 0 && find(/رحمن/, b + 1) >= 0 && find(/رحم$/, b + 1) >= 0) {
+    openingWords = [];
+    const v = current >= 0 ? quran.verses[quran.words[current].v] : null;
+    if (v && v.s === 27 && (v.a === 29 || v.a === 30)) return;
+    showOpening('البسملة');
+  }
+}
+function showOpening(name) {
+  const el = $('opening');
+  el.textContent = name;
+  el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+  clearTimeout(openingTimer);
+  openingTimer = setTimeout(() => el.classList.remove('show'), 3200);
+  if (current < 0 || /^نبحث/.test($('status').textContent)) status(name + '… تابع القراءة وسيفتح المصحف على موضعها');
+  display({ t: 'opening', name, majlis: getProfile()?.majlis || '' });
 }
 
 const CHECKER_LABEL = { wrong_word: 'كلمة خاطئة', omitted_word: 'كلمة ناقصة', added_word: 'زيادة كلمة', skipped_passage: 'مقطع متجاوز' };
@@ -695,7 +835,7 @@ function renderErrorList() {
     li.querySelector('.err-where').textContent = 'سورة ' + quran.surahName(v.s) + ' · آية ' + ar(v.a);
     li.addEventListener('click', () => {
       $('errors-dialog').close();
-      if (w.page !== shownPage) renderPage(w.page);
+      if (w.page !== shownPage) goPage(w.page);
       const el = document.querySelector(`.w[data-i="${i}"]`);
       if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); }
     });

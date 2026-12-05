@@ -75,6 +75,13 @@ export class Quran {
       this.verses.push({ s, a, page, juz, first, last: this.words.length - 1 });
       this.pageVerses[page].push(vi);
     }
+    // أول صفحة لكل سورة ولكل جزء (لقوائم الانتقال)
+    this.surahPage = new Array(115).fill(0);
+    this.juzPage = new Array(31).fill(0);
+    for (const v of this.verses) {
+      if (!this.surahPage[v.s]) this.surahPage[v.s] = v.page;
+      if (!this.juzPage[v.juz]) this.juzPage[v.juz] = v.page;
+    }
     // فهرس سريع: الهيكل ← مواضع الكلمة
     this.index = new Map();
     this.words.forEach((w, i) => {

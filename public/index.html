@@ -61,14 +61,22 @@
       </button>
     </div>
   </header>
-  <div class="subbar"><span id="meta-surah"></span><span class="sep">·</span><span id="meta-juz"></span></div>
-
   <main class="mushaf-wrap">
-    <article id="page" class="mushaf-page" aria-live="polite"></article>
-    <div class="page-foot">
-      <button class="nav" id="prev-page" aria-label="الصفحة السابقة"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-      <span id="page-no"></span>
-      <button class="nav" id="next-page" aria-label="الصفحة التالية"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <div class="book" id="book">
+      <div class="sheet" id="sheet">
+        <header class="page-head">
+          <button id="surah-btn" class="head-btn" type="button" aria-label="اختيار السورة"><span id="meta-surah"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+          <button id="juz-btn" class="head-btn" type="button" aria-label="اختيار الجزء"><span id="meta-juz"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        </header>
+        <article id="page" class="mushaf-page" aria-live="polite"></article>
+        <footer class="page-foot">
+          <button class="nav" id="prev-page" type="button" aria-label="الصفحة السابقة"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+          <input id="page-no" class="page-input" inputmode="numeric" enterkeyhint="go" autocomplete="off" aria-label="رقم الصفحة، اكتب رقماً للانتقال">
+          <button class="nav" id="next-page" type="button" aria-label="الصفحة التالية"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+        </footer>
+      </div>
+      <div class="flip-stage" id="flip-stage" aria-hidden="true"></div>
+      <div id="opening" class="opening" aria-live="polite"></div>
     </div>
   </main>
 
@@ -126,6 +134,21 @@
       <p id="tv-hint" class="hint"></p>
       <button id="tv-connect" type="button" class="btn primary">ربط</button>
     </details>
+  </form>
+</dialog>
+
+<dialog id="surah-dialog" class="pick">
+  <form method="dialog" class="dialog-body">
+    <div class="pick-head"><h2>السور</h2><button value="close" class="x" aria-label="إغلاق">✕</button></div>
+    <input id="surah-filter" class="pick-filter" placeholder="ابحث باسم السورة أو رقمها" autocomplete="off">
+    <ol id="surah-list" class="surah-list"></ol>
+  </form>
+</dialog>
+
+<dialog id="juz-dialog" class="pick">
+  <form method="dialog" class="dialog-body">
+    <div class="pick-head"><h2>الأجزاء</h2><button value="close" class="x" aria-label="إغلاق">✕</button></div>
+    <div id="juz-grid" class="juz-grid"></div>
   </form>
 </dialog>
 
