@@ -103,8 +103,50 @@ function renderPage(p) {
   $('sheet').classList.toggle('even', p % 2 === 0);
   $('sheet').classList.toggle('odd', p % 2 === 1);
   if (document.activeElement !== $('page-no')) $('page-no').value = ar(p);
+  fitWide();
   highlight();
 }
+
+/* الشاشات العريضة (كمبيوتر/تلفاز): صفحة المصحف في الوسط بعرض مناسب، والخط يكبر ليملأ ارتفاع الشاشة */
+let fitKey = '', fitW = 0;
+function fitWide() {
+  const page = $('page'), css = document.documentElement.style;
+  const wide = innerWidth >= 720 && innerWidth > innerHeight * 0.85;
+  document.body.classList.toggle('wide', wide);
+  if (!wide) { css.removeProperty('--fit-font'); css.removeProperty('--sheet-w'); return; }
+  if (!$('screen-read').classList.contains('active')) return;
+  const controls = document.querySelector('.controls');
+  const reserve = getComputedStyle(controls).display === 'none' ? 14 : controls.offsetHeight + 6;
+  const foot = document.querySelector('#sheet .page-foot');
+  const footH = foot && getComputedStyle(foot).display !== 'none' ? foot.offsetHeight : 0;
+  const top = page.getBoundingClientRect().top + scrollY;
+  const avail = Math.max(200, innerHeight - top - footH - reserve);
+  const maxW = innerWidth - 40, minF = Math.max(20, innerHeight * 0.034);
+  const fits = (f) => { css.setProperty('--fit-font', f + 'px'); return page.scrollHeight <= avail; };
+  const fit = () => {
+    let lo = 14, hi = Math.min(96, innerHeight * 0.09);
+    for (let k = 0; k < 9; k++) { const m = (lo + hi) / 2; if (fits(m)) lo = m; else hi = m; }
+    return lo;
+  };
+  // عرض الصفحة يُحدد مرة لكل مقاس شاشة (حتى لا يتغير شكلها مع كل صفحة)، والخط يُضبط لكل صفحة
+  const key = [innerWidth, innerHeight, Math.round(avail)].join('x');
+  let f = 0;
+  if (fitKey === key && shownPage > 2) { css.setProperty('--sheet-w', fitW + 'px'); f = fit(); }
+  else {
+    // نبدأ بصفحة قريبة من شكل المصحف، ونوسّعها إن صار الخط صغيراً جداً
+    for (const w of [avail * 0.95, avail * 1.25, avail * 1.6, maxW]) {
+      fitW = Math.min(maxW, Math.max(520, w));
+      css.setProperty('--sheet-w', fitW + 'px');
+      f = fit();
+      if (f >= minF || w >= maxW) break;
+    }
+    if (shownPage > 2) fitKey = key;
+  }
+  css.setProperty('--fit-font', Math.max(f, minF * 0.8).toFixed(1) + 'px');
+}
+let fitTimer = 0;
+addEventListener('resize', () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => { fitWide(); highlight(); }, 120); });
+document.fonts?.ready.then(() => { fitWide(); });
 
 // اسم السورة والجزء في رأس الصفحة: سورة الكلمة الحالية إن كانت في الصفحة، وإلا أول آية فيها
 function paintHead() {
@@ -616,7 +658,7 @@ async function startTilawa(prepared) {
     return true;
   }
   listening = true; lostCount = 0;
-  document.body.classList.add('listening');
+  document.body.classList.add('listening'); fitWide();
   $('mic').classList.add('on');
   status(current < 0 ? 'ابدأ التلاوة من أي موضع… سيفتح المصحف على الصفحة تلقائياً' : 'نستمع…');
   debug('المحرك: ' + (tilawa.model.tier === 'full' ? 'النموذج الكامل' : 'النموذج الخفيف') + ' — داخل الجهاز');
@@ -743,7 +785,7 @@ async function startLive() {
   // نغلق ميكروفون الاختبار حتى يتسلم محرك التعرف الصوت
   stream?.getTracks().forEach((t) => t.stop()); stream = null;
   listening = true; lostCount = 0; liveRestarts = 0;
-  document.body.classList.add('listening');
+  document.body.classList.add('listening'); fitWide();
   $('mic').classList.add('on');
   status(current < 0 ? 'ابدأ التلاوة من أي موضع… سيفتح المصحف على الصفحة تلقائياً' : 'نستمع…');
   debug('');
@@ -819,7 +861,7 @@ function ensureModel() {
 
 async function startListening() {
   listening = true; ringLen = 0; lostCount = 0;
-  document.body.classList.add('listening');
+  document.body.classList.add('listening'); fitWide();
   $('mic').classList.add('on');
   status(current < 0 ? 'ابدأ التلاوة من أي موضع… سيفتح المصحف على الصفحة تلقائياً' : 'نستمع…');
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* */ }
@@ -833,7 +875,7 @@ function stopListening() {
     const m = tMic, sess = tSession; tMic = null; tSession = null;
     m.stop().then(() => { if (devMode) exportDev(sess); }).catch(() => {});
   }
-  document.body.classList.remove('listening');
+  document.body.classList.remove('listening'); fitWide();
   if (rec) { rec.onend = null; try { rec.abort(); } catch { /* */ } rec = null; }
   clearInterval(tickTimer);
   $('mic').classList.remove('on');
@@ -1049,6 +1091,7 @@ function disconnectTv() {
 function setPresent(on) {
   document.body.classList.toggle('present', on);
   document.body.classList.toggle('hide-errors', on && !$('present-errors').checked);
+  fitWide();
   try { localStorage.setItem('iquraan.presentErrors', $('present-errors').checked ? '1' : '0'); } catch { /* */ }
   setTimeout(highlight, 50);
 }

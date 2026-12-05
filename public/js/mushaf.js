@@ -30,7 +30,7 @@ export function renderMushafPage(el, quran, p, wrong = null) {
       frag.appendChild(document.createTextNode(' '));
     }
     const n = document.createElement('span');
-    n.className = 'ayah-no';
+    n.className = v.a >= 100 ? 'ayah-no n3' : 'ayah-no';
     n.textContent = ar(v.a);
     frag.appendChild(n);
     frag.appendChild(document.createTextNode(' '));
@@ -158,7 +158,8 @@ export function markCurrent(root, i, scroll = true, margins = [70, 140]) {
   el.classList.add('cur');
   if (scroll) {
     const r = el.getBoundingClientRect();
-    if (r.top < margins[0] || r.bottom > innerHeight - margins[1]) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    // تمرير عمودي فقط (scrollIntoView قد يزيح الصفحة أفقياً على الآيفون فيُقص النص)
+    if (r.top < margins[0] || r.bottom > innerHeight - margins[1]) window.scrollTo({ left: 0, top: Math.max(0, scrollY + r.top + r.height / 2 - innerHeight / 2), behavior: 'smooth' });
   }
 }
 
