@@ -35,16 +35,19 @@ function vowelSlip(heard, forms) {
   return Math.min(...same.map((f) => lev(h, f))) <= 2;
 }
 
-// حركة واحدة داخل الكلمة استُبدلت بأخرى (فتحة/كسرة/ضمة أو مدّها)، والحروف كما هي
-const VOW = new Set(['a', 'i', 'u', 'A', 'I', 'U']);
+// حركة قصيرة واحدة داخل الكلمة استُبدلت بأخرى (فتحة/كسرة/ضمة)، والحروف كما هي.
+// لا نحاسب على المد (يخلط فيه المحرك) ولا على الحركة التي قبل نون التنوين.
+const SHORT = new Set(['a', 'i', 'u']);
 function vowelSwap(heard, forms) {
   const h = [...core(heard)];
   for (const f of forms) {
     const c = [...core(f)];
     if (c.length !== h.length) continue;
-    let diff = 0, ok = true;
-    for (let i = 0; i < c.length; i++) if (c[i] !== h[i]) { diff++; if (!VOW.has(c[i]) || !VOW.has(h[i])) ok = false; }
-    if (diff === 1 && ok) return true;
+    const d = [];
+    for (let i = 0; i < c.length; i++) if (c[i] !== h[i]) d.push(i);
+    if (d.length !== 1) continue;
+    const i = d[0];
+    if (SHORT.has(c[i]) && SHORT.has(h[i]) && !(i === c.length - 2 && (c[i + 1] === 'ن' || c[i + 1] === 'ں'))) return true;
   }
   return false;
 }
@@ -90,6 +93,8 @@ export class PronChecker {
   // كلمة مسموعة مكتملة: تنتظر حتى يثبت المتتبع موضعاً بعدها، ثم نحكم عليها
   hear(text, conf, tMs) {
     if (!text || text.length < 3 || conf < 0.55) return;
+    // لا تبدأ كلمة صحيحة بحركة: هذا جزء مقطوع من كلمة، لا نحكم عليه
+    if (/^[aiuAIU]/.test(text)) return;
     this.pending.push({ text, conf, t: tMs });
     if (this.pending.length > 12) this.pending.shift();
   }
