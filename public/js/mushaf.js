@@ -44,7 +44,6 @@ const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matche
 /* ===== قلب الصفحة كورقة حقيقية (Page curl) =====
    الصفحة تنطوي على خط طيّ: الجزء المقلوب ينعكس فوقها ويظهر ظهر الورقة، وتحتها الصفحة الجديدة.
    الكعب على يمين الصفحة (مصحف عربي): التالية تُرفع من اليسار وتذهب لليمين، والسابقة تعود من اليمين. */
-const reduceMotion2 = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function clipRect(W, H, M, n, positive) {
   const pts = [[0, 0], [W, 0], [W, H], [0, H]];
@@ -108,14 +107,17 @@ export class Curl {
     place(this.flapStrip, L / 2 + 2);
     this.castStrip.style.opacity = String(Math.min(1, Math.sin(a) * 1.4));
   }
+  // الحركة تتقدم إطاراً بإطار: إن انشغل الجهاز (محرك التعرف يعمل أثناء التلاوة) تتباطأ الحركة
+  // بدل أن تقفز للنهاية، فلا يحدث قلب صامت للصفحة
   animate(from, to, dur, delay = 0) {
     return new Promise((res) => {
-      let t0 = 0;
+      let last = 0, t = -delay;
       this.set(from);
       const ease = (x) => x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
       const step = (now) => {
-        if (!t0) t0 = now + delay;
-        const x = Math.max(0, Math.min(1, (now - t0) / dur));
+        if (last) t += Math.min(now - last, 34);
+        last = now;
+        const x = Math.max(0, Math.min(1, t / dur));
         this.set(from + (to - from) * ease(x));
         if (x < 1) this.raf = requestAnimationFrame(step); else res();
       };
@@ -128,7 +130,8 @@ export class Curl {
     if (!this.stage.querySelector('.curl')) this.stage.classList.remove('on');
   }
 }
-export const curlReduced = reduceMotion2;
+// قلب الصفحة يظهر دائماً، حتى مع خيار «تقليل الحركة» في الآيفون، لأنه جزء أساسي من تجربة المصحف
+export const curlReduced = () => false;
 
 export function fitPage() {}
 export function clearFit() {}
