@@ -318,6 +318,7 @@ body.present .credits { display: none; }
 .errors-list li { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; padding: 10px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .err-word { grid-row: span 2; font-family: 'Amiri Quran Local', 'Amiri Quran', serif; font-size: 24px; color: var(--red); font-weight: 400; align-self: center; }
 .err-type { font-size: 14px; }
+.err-note { font-size: 13px; color: var(--brown, #8a6a26); line-height: 1.6; }
 .err-where { font-size: 12px; color: var(--muted); }
 .w.flash { animation: flash 1.6s ease; }
 @keyframes flash { 0%, 100% { background: transparent; } 20%, 60% { background: rgba(214, 54, 44, .2); } }

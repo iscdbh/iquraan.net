@@ -584,7 +584,17 @@ try {
 let tilawaMod = null, tilawaSync = null, tilawa = null, tSession = null, tMic = null;
 let watchList = [];
 fetch('/data/watch.json').then((r) => r.json()).then((l) => { watchList = l; if (pron) pron.setWatch(l); }).catch(() => {});
-let wordProfile = null;
+let wordProfile = null, wordNotes = null;
+// ملاحظات من كتابي «الأخطاء الشائعة في تلاوة القرآن» و«أكثر أخطاء القراءة شيوعاً في القرآن الكريم»
+fetch('/data/notes.json').then((r) => r.json()).then((n) => { wordNotes = n; }).catch(() => {});
+function noteFor(i) {
+  if (!wordNotes) return '';
+  const v = quran.verses[quran.words[i].v];
+  for (let k = 1; k <= v.last - v.first + 2; k++) {
+    if (quran.wordAt({ surah: v.s, ayah: v.a, word: k }) === i) return wordNotes[`${v.s}:${v.a}:${k}`] || '';
+  }
+  return '';
+}
 fetch('/data/profile.json').then((r) => r.json()).then((p) => { wordProfile = p; if (pron) pron.setProfile(p); }).catch(() => {});
 const newPron = () => { const p = new PronChecker(pronRef); p.setWatch(watchList); p.setProfile(wordProfile); return p; };
 let pronRef = null, pron = null, asm = null, evTimer = 0, evSeen = 0, lastLock = -1, lockStreak = 0, pendingSkip = null;
@@ -995,9 +1005,12 @@ function renderErrorList() {
   for (const [i, info] of items) {
     const w = quran.words[i], v = quran.verses[w.v];
     const li = document.createElement('li');
-    li.innerHTML = '<b class="err-word"></b><span class="err-type"></span><span class="err-where"></span>';
+    li.innerHTML = '<b class="err-word"></b><span class="err-type"></span><span class="err-note"></span><span class="err-where"></span>';
     li.querySelector('.err-word').textContent = w.text;
     li.querySelector('.err-type').textContent = info.type + (info.heard ? ' — سُمعت: ' + info.heard : '');
+    const note = noteFor(i);
+    li.querySelector('.err-note').textContent = note;
+    li.querySelector('.err-note').hidden = !note;
     li.querySelector('.err-where').textContent = 'سورة ' + quran.surahName(v.s) + ' · آية ' + ar(v.a);
     li.addEventListener('click', () => {
       $('errors-dialog').close();

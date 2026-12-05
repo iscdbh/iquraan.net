@@ -136,7 +136,8 @@ export class PronChecker {
     }
     if (OPENING.has(heard)) return null;
     // موضع خطأ شائع: نفس الحروف بحركة داخلية مختلفة (مثل يَخْطِفُ بدل يَخْطَفُ)
-    if (!W.last && (this.watchAll || this.watch.has(best.g)) && vowelSlip(heard, W.forms)) return this.mark(best.g, heard, W, 'watch');
+    // (بعد تحميل ملف الكلمات: فقط حيث يسمع المحرك الكلمة بدقة من القرّاء المتقنين، حتى لا نعلّم خطأً)
+    if (!W.last && (this.watchAll || (this.watch.has(best.g) && (!this.reliable || this.reliable[best.g]))) && vowelSlip(heard, W.forms)) return this.mark(best.g, heard, W, 'watch');
     // كلمة يسمعها المحرك بدقة في تلاوة الحصري: استبدال حركة بحركة داخلها خطأ واضح
     if (!W.last && this.reliable?.[best.g] && vowelSwap(heard, W.forms)) return this.mark(best.g, heard, W, 'vowel');
     // نفس الكلمة لكن بنطق مختلف بوضوح: فرق حرفين أو أكثر، ولا يتجاوز نصف الكلمة
