@@ -41,72 +41,97 @@ export function renderMushafPage(el, quran, p, wrong = null) {
 
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// تكبير خط الصفحة لأقصى حجم يُدخلها كاملة في مساحتها بلا تمرير
-const fitCache = new Map();
-export function fitPage(article, key) {
-  const w = article.clientWidth, h = article.clientHeight;
-  if (!w || !h) return 0;
-  const k = `${key}|${w}x${h}`;
-  if (fitCache.has(k)) { article.style.fontSize = fitCache.get(k) + 'px'; return fitCache.get(k); }
-  let lo = 9, hi = Math.min(64, w / 9);
-  for (let it = 0; it < 9; it++) {
-    const mid = (lo + hi) / 2;
-    article.style.fontSize = mid + 'px';
-    if (article.scrollHeight <= h + 1) lo = mid; else hi = mid;
-  }
-  const f = Math.floor(lo * 10) / 10;
-  article.style.fontSize = f + 'px';
-  fitCache.set(k, f);
-  return f;
-}
-export function clearFit() { fitCache.clear(); }
+/* ===== قلب الصفحة كورقة حقيقية (Page curl) =====
+   الصفحة تنطوي على خط طيّ: الجزء المقلوب ينعكس فوقها ويظهر ظهر الورقة، وتحتها الصفحة الجديدة.
+   الكعب على يمين الصفحة (مصحف عربي): التالية تُرفع من اليسار وتذهب لليمين، والسابقة تعود من اليمين. */
+const reduceMotion2 = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// تقليب الصفحات بشكل ثلاثي الأبعاد. الصفحة الحالية ترتفع وتنقلب، وتتبعها صفحات حقيقية (leaves)
-// كأن المصحف يُقلَّب بحثاً عن الموضع. dir: 1 للأمام، -1 للخلف. render يرسم الصفحة الجديدة تحتها.
-// يمكن أن تتداخل عدة تقليبات (ضغطات متتالية): كل تقليب تحت الذي قبله.
-let zTop = 100000, active = 0;
-export function pageFlip(stage, sheet, dir, render, leaves = []) {
-  if (reduceMotion() || !sheet.animate) { render(); return Promise.resolve(); }
-  const snap = sheet.cloneNode(true);
-  snap.removeAttribute('id');
-  const inp = sheet.querySelector('input'), ci = snap.querySelector('input');
-  if (inp && ci) ci.value = inp.value;
-  snap.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
-  snap.querySelectorAll('.cur, .arrive').forEach((e) => e.classList.remove('cur', 'arrive'));
-  sheet.getAnimations().forEach((a) => a.cancel());
-  snap.style.transform = '';
-  render();
-  const all = [snap, ...leaves];
-  const n = all.length;
-  const dur = n === 1 ? 680 : 560, gap = n === 1 ? 0 : 110;
-  const sign = dir > 0 ? 1 : -1;
-  active++;
-  stage.classList.add('on');
-  const base = (zTop -= 20);
-  const anims = all.map((page, k) => {
-    const leaf = document.createElement('div');
-    leaf.className = 'leaf';
-    leaf.style.zIndex = String(base - k);
-    leaf.style.transformOrigin = dir > 0 ? 'right center' : 'left center';
-    leaf.appendChild(page);
-    const shade = document.createElement('i');
-    shade.className = 'shade';
-    shade.style.background = `linear-gradient(${dir > 0 ? 'to left' : 'to right'}, rgba(40,30,10,.28), rgba(40,30,10,0) 70%)`;
-    leaf.appendChild(shade);
-    stage.appendChild(leaf);
-    const opt = { duration: dur, delay: k * gap, easing: 'cubic-bezier(.55,.05,.35,1)', fill: 'both' };
-    shade.animate([{ opacity: 0 }, { opacity: 1 }], opt);
-    const an = leaf.animate([
-      { transform: 'rotateY(0deg)', boxShadow: '0 0 0 rgba(0,0,0,0)' },
-      { transform: `rotateY(${sign * 55}deg) translateZ(10px)`, boxShadow: '0 20px 40px rgba(40,30,10,.25)', offset: 0.45 },
-      { transform: `rotateY(${sign * 92}deg) translateZ(10px)`, boxShadow: '0 20px 40px rgba(40,30,10,0)' },
-    ], opt);
-    return an.finished.catch(() => {}).then(() => leaf.remove());
-  });
-  return Promise.all(anims).then(() => {
-    if (--active === 0) stage.classList.remove('on');
-  });
+function clipRect(W, H, M, n, positive) {
+  const pts = [[0, 0], [W, 0], [W, H], [0, H]];
+  const f = (q) => ((q[0] - M[0]) * n[0] + (q[1] - M[1]) * n[1]) * (positive ? 1 : -1);
+  const out = [];
+  for (let i = 0; i < 4; i++) {
+    const A = pts[i], B = pts[(i + 1) % 4], fa = f(A), fb = f(B);
+    if (fa >= 0) out.push(A);
+    if ((fa >= 0) !== (fb >= 0)) { const t = fa / (fa - fb); out.push([A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t]); }
+  }
+  return out;
 }
+const poly = (pts) => pts.length < 3 ? 'polygon(0 0,0 0,0 0)' : 'polygon(' + pts.map((q) => `${q[0].toFixed(1)}px ${q[1].toFixed(1)}px`).join(',') + ')';
+
+// ورقة واحدة تنقلب: content صفحة كاملة توضع في موضعها (offsetY من أعلى الشاشة)
+export class Curl {
+  constructor(stage, content, offsetY, z, corner = 'bottom') {
+    this.stage = stage;
+    const W = this.W = stage.clientWidth, H = this.H = stage.clientHeight;
+    this.C = [0, corner === 'bottom' ? H : 0];
+    this.k = corner === 'bottom' ? -1 : 1;
+    const box = (cls) => { const d = document.createElement('div'); d.className = cls; return d; };
+    this.root = box('curl'); this.root.style.zIndex = z;
+    this.top = box('curl-top');
+    content.style.position = 'absolute'; content.style.left = '0'; content.style.right = '0'; content.style.top = offsetY + 'px';
+    this.top.appendChild(content);
+    this.cast = box('curl-cast'); this.castStrip = box('curl-strip cast');
+    this.cast.appendChild(this.castStrip);
+    this.flapWrap = box('curl-flapwrap');
+    this.flap = box('curl-flap');
+    const ghost = content.cloneNode(true);
+    ghost.classList.add('curl-ghost');
+    this.flap.appendChild(ghost);
+    this.flapStrip = box('curl-strip shine');
+    this.flap.appendChild(this.flapStrip);
+    this.flapWrap.appendChild(this.flap);
+    this.root.append(this.top, this.cast, this.flapWrap);
+    stage.appendChild(this.root);
+    stage.classList.add('on');
+    this.diag = Math.hypot(W, H);
+  }
+  // t: 0 الصفحة مسطحة، 1 انقلبت كلياً
+  set(t) {
+    const { W, H, C, k } = this;
+    const a = Math.PI * Math.max(0, Math.min(1, t));
+    const P = [W - W * Math.cos(a), C[1] + k * W * 0.2 * Math.sin(a)];
+    const d = [P[0] - C[0], P[1] - C[1]], L = Math.hypot(d[0], d[1]);
+    if (L < 0.5) { this.top.style.clipPath = 'none'; this.flapWrap.style.display = 'none'; this.cast.style.display = 'none'; return; }
+    this.flapWrap.style.display = ''; this.cast.style.display = '';
+    const n = [d[0] / L, d[1] / L], M = [(C[0] + P[0]) / 2, (C[1] + P[1]) / 2];
+    const keep = clipRect(W, H, M, n, true), fold = clipRect(W, H, M, n, false);
+    this.top.style.clipPath = poly(keep);
+    this.cast.style.clipPath = poly(fold);
+    this.flap.style.clipPath = poly(fold);
+    const mn = M[0] * n[0] + M[1] * n[1];
+    this.flapWrap.style.transform = `matrix(${1 - 2 * n[0] * n[0]},${-2 * n[0] * n[1]},${-2 * n[0] * n[1]},${1 - 2 * n[1] * n[1]},${2 * mn * n[0]},${2 * mn * n[1]})`;
+    // شرائط الظل واللمعة: تبدأ من خط الطي وتمتد نحو الزاوية المقلوبة
+    const ang = Math.atan2(-n[1], -n[0]) * 180 / Math.PI;
+    const place = (el, w) => { el.style.width = w + 'px'; el.style.height = 2 * this.diag + 'px'; el.style.transform = `translate(${M[0]}px,${M[1]}px) rotate(${ang}deg) translate(0,-${this.diag}px)`; };
+    place(this.castStrip, Math.min(70, L * 0.35) + 4);
+    place(this.flapStrip, L / 2 + 2);
+    this.castStrip.style.opacity = String(Math.min(1, Math.sin(a) * 1.4));
+  }
+  animate(from, to, dur, delay = 0) {
+    return new Promise((res) => {
+      let t0 = 0;
+      this.set(from);
+      const ease = (x) => x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+      const step = (now) => {
+        if (!t0) t0 = now + delay;
+        const x = Math.max(0, Math.min(1, (now - t0) / dur));
+        this.set(from + (to - from) * ease(x));
+        if (x < 1) this.raf = requestAnimationFrame(step); else res();
+      };
+      this.raf = requestAnimationFrame(step);
+    });
+  }
+  remove() {
+    cancelAnimationFrame(this.raf);
+    this.root.remove();
+    if (!this.stage.querySelector('.curl')) this.stage.classList.remove('on');
+  }
+}
+export const curlReduced = reduceMotion2;
+
+export function fitPage() {}
+export function clearFit() {}
 
 // تقريب على موضع القراءة ثم إبعاد، مع توهج الكلمة
 export function zoomOn(sheet, el) {

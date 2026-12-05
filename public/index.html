@@ -62,23 +62,19 @@
     </div>
   </header>
   <main class="mushaf-wrap">
-    <div class="book" id="book">
-      <div class="sheet" id="sheet">
-        <header class="page-head">
-          <button id="surah-btn" class="head-btn" type="button" aria-label="اختيار السورة"><span id="meta-surah"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-          <button id="juz-btn" class="head-btn" type="button" aria-label="اختيار الجزء"><span id="meta-juz"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-        </header>
-        <article id="page" class="mushaf-page" aria-live="polite"></article>
-        <footer class="page-foot">
-          <button class="nav" id="prev-page" type="button" aria-label="الصفحة السابقة"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
-          <input id="page-no" class="page-input" inputmode="numeric" enterkeyhint="go" autocomplete="off" aria-label="رقم الصفحة، اكتب رقماً للانتقال">
-          <button class="nav" id="next-page" type="button" aria-label="الصفحة التالية"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
-        </footer>
-      </div>
-      <div class="flip-stage" id="flip-stage" aria-hidden="true"></div>
-      <div id="opening" class="opening" aria-live="polite"></div>
+    <div class="sheet odd" id="sheet">
+      <header class="page-head">
+        <button id="surah-btn" class="head-btn" type="button" aria-label="اختيار السورة"><span id="meta-surah"></span><i class="chev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></i></button>
+        <button id="juz-btn" class="head-btn" type="button" aria-label="اختيار الجزء"><span id="meta-juz"></span></button>
+      </header>
+      <article id="page" class="mushaf-page" aria-live="polite"></article>
+      <footer class="page-foot">
+        <label class="page-medal"><input id="page-no" class="page-input" inputmode="numeric" enterkeyhint="go" autocomplete="off" aria-label="رقم الصفحة، اكتب رقماً للانتقال"></label>
+      </footer>
     </div>
   </main>
+  <div class="flip-stage" id="flip-stage" aria-hidden="true"></div>
+  <div id="opening" class="opening" aria-live="polite"></div>
 
   <p class="credits"><a href="https://tilawa.dev" target="_blank" rel="noopener">Tilawa</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>) · <a href="https://tanzil.net" target="_blank" rel="noopener">Tanzil</a></p>
 

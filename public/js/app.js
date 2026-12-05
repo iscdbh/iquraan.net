@@ -1,5 +1,5 @@
 import { Quran, tokenize, stripOpenings } from './quran.js';
-import { renderMushafPage, markCurrent, ar, connectRoom, pageFlip, zoomOn, fitPage, clearFit } from './mushaf.js';
+import { renderMushafPage, markCurrent, ar, connectRoom, Curl, curlReduced, zoomOn } from './mushaf.js';
 import { CAST_APP_ID, CAST_NS } from './config.js';
 import { PronChecker, WordAssembler } from './pron-check.js';
 
@@ -100,7 +100,8 @@ function renderPage(p) {
   shownPage = p;
   try { localStorage.setItem(PAGE_KEY, p); } catch { /* */ }
   renderMushafPage($('page'), quran, p, markErrors ? wrong : null);
-  fitPage($('page'), p);
+  $('sheet').classList.toggle('even', p % 2 === 0);
+  $('sheet').classList.toggle('odd', p % 2 === 1);
   if (document.activeElement !== $('page-no')) $('page-no').value = ar(p);
   highlight();
 }
@@ -110,12 +111,12 @@ function paintHead() {
   const v = current >= 0 && quran.words[current].page === shownPage
     ? quran.verses[quran.words[current].v]
     : quran.verses[quran.pageVerses[shownPage][0]];
-  $('meta-surah').textContent = 'سورة ' + quran.surahName(v.s);
+  $('meta-surah').textContent = quran.surahName(v.s);
   $('meta-juz').textContent = 'الجزء ' + ar(v.juz);
 }
 
 function highlight() {
-  markCurrent($('page'), current, false);
+  markCurrent($('page'), current, !turning(), [$('screen-read').querySelector('.topbar').offsetHeight + 10, document.querySelector('.controls').offsetHeight + 24]);
   paintHead();
 }
 
@@ -139,49 +140,81 @@ function checkSkipped(upTo) {
 }
 
 /* ===== الانتقال بين الصفحات: تقليب ثلاثي الأبعاد، ثم تقريب على موضع القراءة ===== */
-// صفحة كاملة (رأس ونص ورقم) لورقة تقليب: صفحات حقيقية بين الموضعين
-function leafSheet(p) {
+/* ===== قلب الصفحات ===== */
+const stage = () => $('flip-stage');
+let zAway = 100000, zLand = 200000, landing = 0, landTarget = 0, flipSeq = 0;
+const turning = () => stage().classList.contains('on');
+const target = () => landing ? landTarget : shownPage;
+
+// نسخة من الصفحة المعروضة الآن، في موضعها على الشاشة
+function snapshot() {
+  const sh = $('sheet').cloneNode(true);
+  sh.removeAttribute('id');
+  const ci = sh.querySelector('input');
+  if (ci) ci.value = $('page-no').value;
+  sh.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
+  sh.querySelectorAll('.cur, .arrive').forEach((e) => e.classList.remove('cur', 'arrive'));
+  return { el: sh, off: $('sheet').getBoundingClientRect().top };
+}
+// صفحة حقيقية من المصحف كما ستظهر في أعلى الشاشة
+function pageClone(p) {
   const sh = document.createElement('div');
-  sh.className = 'sheet';
+  sh.className = 'sheet ' + (p % 2 ? 'odd' : 'even');
   const v = quran.verses[quran.pageVerses[p][0]];
-  sh.innerHTML = '<header class="page-head"><span class="head-btn"></span><span class="head-btn"></span></header><article class="mushaf-page"></article><footer class="page-foot"><span class="nav"></span><span class="page-input"></span><span class="nav"></span></footer>';
+  sh.innerHTML = '<header class="page-head"><span class="head-btn"></span><span class="head-btn"></span></header><article class="mushaf-page"></article><footer class="page-foot"><span class="page-medal"><span class="page-input"></span></span></footer>';
   const [hs, hj] = sh.querySelectorAll('.head-btn');
-  hs.textContent = 'سورة ' + quran.surahName(v.s);
+  hs.textContent = quran.surahName(v.s);
   hj.textContent = 'الجزء ' + ar(v.juz);
   sh.querySelector('.page-input').textContent = ar(p);
-  const art = sh.querySelector('article');
-  renderMushafPage(art, quran, p, markErrors ? wrong : null);
-  // نقيس الخط المناسب لهذه الصفحة بنفس مقاس الصفحة المعروضة
-  const stage = $('flip-stage');
-  sh.style.cssText = 'position:absolute;inset:0;visibility:hidden';
-  stage.appendChild(sh);
-  const was = stage.classList.contains('on');
-  stage.classList.add('on');
-  fitPage(art, p);
-  if (!was) stage.classList.remove('on');
-  sh.remove();
-  sh.style.cssText = '';
-  return sh;
+  renderMushafPage(sh.querySelector('article'), quran, p, markErrors ? wrong : null);
+  return { el: sh, off: $('sheet').getBoundingClientRect().top + scrollY };
 }
+function showAtTop(p) { renderPage(p); window.scrollTo(0, 0); }
 
-let flipSeq = 0;
-function goPage(p, zoom = false) {
-  p = Math.max(1, Math.min(604, p));
-  if (p === shownPage) { highlight(); if (zoom) arrive(); return; }
-  const from = shownPage, dir = p > from ? 1 : -1, dist = Math.abs(p - from);
-  // في البحث البعيد: صفحات حقيقية موزعة بين الموضعين (حتى ٦ أوراق)
-  const leaves = [];
-  const n = Math.min(dist - 1, 6);
-  for (let k = 1; k <= n; k++) leaves.push(leafSheet(from + Math.round((k * (p - from)) / (n + 1))));
-  const seq = ++flipSeq;
-  pageFlip($('flip-stage'), $('sheet'), dir, () => renderPage(p), leaves).then(() => {
-    if (zoom && seq === flipSeq) arrive();
+// للأمام: الصفحات تُرفع من اليسار وتنقلب، والصفحة الجديدة تحتها
+function turnAway(to, pages) {
+  const leaves = [snapshot(), ...pages.map(pageClone)];
+  showAtTop(to);
+  const n = leaves.length, dur = n === 1 ? 720 : 560, gap = n === 1 ? 0 : 120;
+  return Promise.all(leaves.map((l, k) => {
+    const c = new Curl(stage(), l.el, l.off, zAway--);
+    return c.animate(0, 1, dur, k * gap).then(() => c.remove());
+  }));
+}
+// للخلف: الصفحات السابقة تعود من اليمين وتستقر فوق الصفحة
+function turnLand(to, pages) {
+  const leaves = [...pages, to].map(pageClone);
+  const n = leaves.length, dur = n === 1 ? 720 : 560, gap = n === 1 ? 0 : 120;
+  landing++; landTarget = to;
+  const cs = leaves.map((l) => { const c = new Curl(stage(), l.el, l.off, zLand++); c.set(1); return c; });
+  return Promise.all(cs.map((c, k) => c.animate(1, 0, dur, k * gap))).then(() => {
+    landing--;
+    showAtTop(to);
+    cs.forEach((c) => c.remove());
   });
 }
-// وصول إلى موضع القراءة بعد البحث: تقريب على الكلمة ثم إبعاد
+
+function goPage(p, zoom = false) {
+  p = Math.max(1, Math.min(604, p));
+  const from = target();
+  if (p === from) { if (!landing) { highlight(); if (zoom) arrive(); } return; }
+  const seq = ++flipSeq;
+  const done = () => { if (zoom && seq === flipSeq) arrive(); else if (seq === flipSeq) highlight(); };
+  if (curlReduced()) { showAtTop(p); done(); return; }
+  // البحث البعيد: صفحات حقيقية موزعة بين الموضعين (حتى ٥ أوراق)
+  const dist = Math.abs(p - from), n = Math.min(dist - 1, 5), mid = [];
+  for (let k = 1; k <= n; k++) mid.push(from + Math.round((k * (p - from)) / (n + 1)));
+  (p > from ? turnAway(p, mid) : turnLand(p, mid)).then(done);
+}
+
+// وصول إلى موضع القراءة بعد البحث: نُظهر الكلمة ثم نقرّب عليها ونبتعد
 function arrive() {
+  highlight();
   const el = document.querySelector('#page .w.cur');
-  if (el) zoomOn($('sheet'), el);
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  if (r.top < 90 || r.bottom > innerHeight - 150) window.scrollTo(0, Math.max(0, scrollY + r.top - innerHeight * 0.35));
+  setTimeout(() => zoomOn($('sheet'), el), 40);
 }
 
 function moveTo(i) {
@@ -195,25 +228,83 @@ function moveTo(i) {
 }
 
 function turnPage(p) {
+  p = Math.max(1, Math.min(604, p));
   goPage(p);
-  display({ t: 'page', p: Math.max(1, Math.min(604, p)), majlis: getProfile()?.majlis || '' });
+  display({ t: 'page', p, majlis: getProfile()?.majlis || '' });
 }
-let fitTimer = 0;
-const refit = () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => { clearFit(); if (shownPage) { fitPage($('page'), shownPage); } }, 150); };
-addEventListener('resize', refit);
-if (window.ResizeObserver) new ResizeObserver(refit).observe($('page'));
-document.fonts?.ready.then(refit);
-document.fonts?.addEventListener?.('loadingdone', refit);
 
-// اضغط يسار الصفحة للتالية، ويمينها للسابقة. الضغط المتكرر يقلّب عدة صفحات
-$('sheet').addEventListener('click', (e) => {
-  if (e.target.closest('button, input, a, .page-head, .page-foot')) return;
-  if (document.body.classList.contains('present')) return;
-  const r = $('sheet').getBoundingClientRect();
-  turnPage(shownPage + (e.clientX < r.left + r.width / 2 ? 1 : -1));
+// الضغط على يسار الصفحة يقلبها للتالية، ويمينها للسابقة، والضغط المتكرر يقلّب عدة صفحات.
+// ويمكن سحب الصفحة بالإصبع فتنطوي معه كورقة حقيقية.
+let drag = null;
+const W = () => innerWidth;
+$('sheet').addEventListener('pointerdown', (e) => {
+  if (e.button > 0 || e.target.closest('button, input, a, .page-head, .page-medal')) return;
+  drag = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, mode: null };
 });
-$('next-page').addEventListener('click', () => turnPage(shownPage + 1));
-$('prev-page').addEventListener('click', () => turnPage(shownPage - 1));
+function startDrag(mode) {
+  const corner = drag.y > innerHeight / 2 ? 'bottom' : 'top';
+  if (mode === 'away') {
+    if (target() >= 604 || landing) return false;
+    drag.from = shownPage; drag.scroll = scrollY;
+    const snap = snapshot();
+    showAtTop(shownPage + 1);
+    drag.curl = new Curl(stage(), snap.el, snap.off, zAway--, corner);
+  } else {
+    if (target() <= 1 || landing) return false;
+    drag.to = target() - 1;
+    const c = pageClone(drag.to);
+    drag.curl = new Curl(stage(), c.el, c.off, zLand++, corner);
+    drag.curl.set(1);
+  }
+  drag.mode = mode;
+  return true;
+}
+addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.mode) {
+    if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.3) { if (!startDrag(dx > 0 ? 'away' : 'land')) { drag = null; return; } }
+    else { if (Math.abs(dy) > 14) drag = null; return; }
+  }
+  const f = Math.max(0, Math.min(1, Math.abs(dx) / (W() * 0.8)));
+  drag.p = drag.mode === 'away' ? (dx > 0 ? f : 0) : (dx < 0 ? 1 - f : 1);
+  drag.curl.set(drag.p);
+}, { passive: true });
+function endDrag(e, cancelled) {
+  if (!drag || (e && e.pointerId !== drag.id)) return;
+  const d = drag; drag = null;
+  if (!d.mode) {
+    // ضغطة: يسار الصفحة للتالية، ويمينها للسابقة
+    if (cancelled || !e) return;
+    const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y), quick = performance.now() - d.t < 450;
+    if (moved < 10 && quick) turnPage(target() + (e.clientX < W() / 2 ? 1 : -1));
+    return;
+  }
+  const fast = performance.now() - d.t < 300;
+  if (d.mode === 'away') {
+    const ok = !cancelled && (d.p > 0.3 || (fast && d.p > 0.05));
+    d.curl.animate(d.p, ok ? 1 : 0, 380).then(() => {
+      d.curl.remove();
+      if (!ok) { renderPage(d.from); window.scrollTo(0, d.scroll); }
+      else display({ t: 'page', p: shownPage, majlis: getProfile()?.majlis || '' });
+    });
+  } else {
+    const ok = !cancelled && (d.p < 0.7 || (fast && d.p < 0.95));
+    landing++; landTarget = d.to;
+    d.curl.animate(d.p, ok ? 0 : 1, 380).then(() => {
+      landing--;
+      if (ok) { showAtTop(d.to); display({ t: 'page', p: d.to, majlis: getProfile()?.majlis || '' }); }
+      d.curl.remove();
+    });
+  }
+}
+addEventListener('pointerup', (e) => endDrag(e, false));
+addEventListener('pointercancel', (e) => endDrag(e, true));
+addEventListener('keydown', (e) => {
+  if (e.target.closest?.('input, textarea, dialog')) return;
+  if (e.key === 'ArrowLeft') turnPage(target() + 1);
+  else if (e.key === 'ArrowRight') turnPage(target() - 1);
+});
 
 // رقم الصفحة: اكتب أي رقم فينتقل المصحف إليه مباشرة
 const toLatin = (t) => t.replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, (d) => d.charCodeAt(0) - 0x6F0).replace(/\D/g, '');
@@ -959,7 +1050,6 @@ function setPresent(on) {
   document.body.classList.toggle('present', on);
   document.body.classList.toggle('hide-errors', on && !$('present-errors').checked);
   try { localStorage.setItem('iquraan.presentErrors', $('present-errors').checked ? '1' : '0'); } catch { /* */ }
-  refit();
   setTimeout(highlight, 50);
 }
 try { $('present-errors').checked = localStorage.getItem('iquraan.presentErrors') === '1'; } catch { /* */ }
