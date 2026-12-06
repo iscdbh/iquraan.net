@@ -30,7 +30,7 @@ export function renderMushafPage(el, quran, p, wrong = null) {
       frag.appendChild(document.createTextNode(' '));
     }
     const n = document.createElement('span');
-    n.className = v.a >= 100 ? 'ayah-no n3' : v.a >= 10 ? 'ayah-no n2' : 'ayah-no';
+    n.className = v.a >= 100 ? 'ayah-no n3' : 'ayah-no';
     n.textContent = ar(v.a);
     frag.appendChild(n);
     frag.appendChild(document.createTextNode(' '));
