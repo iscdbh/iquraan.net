@@ -7,10 +7,36 @@ const $ = (id) => document.getElementById(id);
 let quran = null, shown = 0;
 const queue = [];
 
+const wrongSet = new Set();
+let openingTimer = 0;
+// الكلمات الخاطئة تظهر بالأحمر، والاستعاذة والبسملة تظهر عنواناً لثوانٍ
+function extraMessage(m) {
+  if (m.t === 'wrong') {
+    if (m.on) wrongSet.add(m.i); else wrongSet.delete(m.i);
+    const el = document.querySelector(`#tv-mushaf .w[data-i="${m.i}"]`);
+    if (el) el.classList.toggle('wrong', !!m.on);
+    return true;
+  }
+  if (m.t === 'opening') {
+    const el = $('tv-opening');
+    if (!el) return true;
+    el.textContent = m.name;
+    el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+    clearTimeout(openingTimer);
+    openingTimer = setTimeout(() => el.classList.remove('show'), 3200);
+    return true;
+  }
+  if (m.t === 'hello' && Array.isArray(m.w)) {
+    wrongSet.clear(); m.w.forEach((i) => wrongSet.add(i));
+    shown = 0; // نعيد رسم الصفحة بالأخطاء الحالية
+  }
+  return false;
+}
+
 function showPage(p) {
   if (p < 1 || p > 604) return;
   shown = p;
-  const first = renderMushafPage($('tv-mushaf'), quran, p);
+  const first = renderMushafPage($('tv-mushaf'), quran, p, wrongSet);
   $('tv-surah').textContent = 'سورة ' + quran.surahName(first.s);
   $('tv-juz').textContent = 'الجزء ' + ar(first.juz);
   $('tv-page').textContent = 'صفحة ' + ar(p);
@@ -19,7 +45,9 @@ function showPage(p) {
 
 function onMessage(m) {
   if (!quran) { queue.push(m); return; }
-  if (!m || !['hello', 'pos', 'page'].includes(m.t)) return;
+  if (!m) return;
+  if (extraMessage(m)) return;
+  if (!['hello', 'pos', 'page'].includes(m.t)) return;
   if (m.majlis) $('tv-majlis').textContent = m.majlis;
   $('tv-wait').hidden = true;
   $('tv-show').hidden = false;

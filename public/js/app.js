@@ -169,6 +169,7 @@ function setWrong(i, on, info) {
   paintErrorCount();
   const el = document.querySelector(`#page .w[data-i="${i}"]`);
   if (el) el.classList.toggle('wrong', on && markErrors);
+  display({ t: 'wrong', i, on: on && markErrors });
 }
 
 // بعد أن يتجاوز القارئ الكلمة بثلاث كلمات، إن لم نسمعها صحيحة تتحول للأحمر
@@ -1032,6 +1033,7 @@ $('errors-color').addEventListener('change', () => {
   try { localStorage.setItem('iquraan.errors', markErrors ? 'on' : 'off'); } catch { /* */ }
   for (const i of wrong) { const el = document.querySelector(`.w[data-i="${i}"]`); if (el) el.classList.toggle('wrong', markErrors); }
   paintErrorCount();
+  display(stateMsg());
 });
 $('errors-clear').addEventListener('click', () => {
   for (const i of [...wrong]) setWrong(i, false);
@@ -1046,7 +1048,7 @@ function paintTvBtn(state) {
   b.classList.toggle('on', !!tv && state === 'open');
   b.querySelector('span').textContent = tv ? ar(tvCode) : 'الشاشة';
 }
-function stateMsg() { return { t: 'hello', majlis: getProfile()?.majlis || '', p: shownPage, i: current }; }
+function stateMsg() { return { t: 'hello', majlis: getProfile()?.majlis || '', p: shownPage, i: current, w: markErrors ? [...wrong] : [] }; }
 function sendState() { tv?.send(stateMsg()); }
 
 // كل ما يُعرض على التلفاز: شاشة برمز، أو كروم كاست

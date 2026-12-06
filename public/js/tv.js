@@ -18,10 +18,36 @@ function drawPairing() {
   $('qr').innerHTML = qr.createSvgTag({ cellSize: 6, margin: 0, scalable: true });
 }
 
+const wrongSet = new Set();
+let openingTimer = 0;
+// الكلمات الخاطئة تظهر بالأحمر، والاستعاذة والبسملة تظهر عنواناً لثوانٍ
+function extraMessage(m) {
+  if (m.t === 'wrong') {
+    if (m.on) wrongSet.add(m.i); else wrongSet.delete(m.i);
+    const el = document.querySelector(`#tv-mushaf .w[data-i="${m.i}"]`);
+    if (el) el.classList.toggle('wrong', !!m.on);
+    return true;
+  }
+  if (m.t === 'opening') {
+    const el = $('tv-opening');
+    if (!el) return true;
+    el.textContent = m.name;
+    el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+    clearTimeout(openingTimer);
+    openingTimer = setTimeout(() => el.classList.remove('show'), 3200);
+    return true;
+  }
+  if (m.t === 'hello' && Array.isArray(m.w)) {
+    wrongSet.clear(); m.w.forEach((i) => wrongSet.add(i));
+    shown = 0; // نعيد رسم الصفحة بالأخطاء الحالية
+  }
+  return false;
+}
+
 function showPage(p) {
   if (p < 1 || p > 604) return;
   shown = p;
-  const first = renderMushafPage($('tv-mushaf'), quran, p);
+  const first = renderMushafPage($('tv-mushaf'), quran, p, wrongSet);
   $('tv-surah').textContent = 'سورة ' + quran.surahName(first.s);
   $('tv-juz').textContent = 'الجزء ' + ar(first.juz);
   $('tv-page').textContent = 'صفحة ' + ar(p);
@@ -37,6 +63,7 @@ function showReading(majlis) {
 function onMessage(m) {
   if (m.t === 'taken') { room.close(); start(); return; } // الرمز مستخدم: نولّد رمزاً آخر
   if (m.t === 'reader-left') { $('wait-state').textContent = 'انقطع اتصال جوال القارئ… بانتظار عودته'; return; }
+  if (extraMessage(m)) return;
   if (m.t === 'hello' || m.t === 'pos' || m.t === 'page') {
     showReading(m.majlis);
     const i = typeof m.i === 'number' ? m.i : -1;

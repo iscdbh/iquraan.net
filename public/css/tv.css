@@ -1,6 +1,7 @@
 [hidden] { display: none !important; }
 /* شاشة المجلس: خط كبير يُقرأ من بعيد */
-body.tv { overflow-x: hidden; }
+/* الصفحة كلها تتمرّر (لا تجعل body حاوية تمرير، وإلا لا يتبع التلفاز الكلمة الحالية) */
+body.tv { height: auto; min-height: 100%; }
 .tv-wait { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 4vh 4vw; gap: 2vh; }
 .tv-wait .brand { font-size: clamp(56px, 8vw, 120px); }
 .tv-wait .lead { font-size: clamp(20px, 2.4vw, 34px); margin: 0; }
@@ -24,3 +25,6 @@ body.tv { overflow-x: hidden; }
 }
 .fs { position: fixed; bottom: 14px; left: 14px; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line); background: var(--page); color: var(--muted); font-size: 20px; cursor: pointer; opacity: .6; }
 .fs:hover { opacity: 1; }
+
+/* الاستعاذة والبسملة على التلفاز */
+.tv .opening { font-size: clamp(30px, 5.5vh, 64px); padding: 1vh 5vh 1.8vh; border-radius: 2vh; }
