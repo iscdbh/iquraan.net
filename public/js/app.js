@@ -373,7 +373,7 @@ function fillSurahs() {
     const li = document.createElement('li');
     li.dataset.s = s;
     li.dataset.q = toLatin(String(s)) + ' ' + quran.surahName(s).replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '');
-    li.innerHTML = `<span class="num">${ar(s)}</span><span class="name"></span><span class="pg">ص ${ar(quran.surahPage[s])}</span>`;
+    li.innerHTML = `<span class="num${s >= 100 ? ' n3' : ''}">${ar(s)}</span><span class="name"></span><span class="pg">ص ${ar(quran.surahPage[s])}</span>`;
     li.querySelector('.name').textContent = quran.surahName(s);
     frag.appendChild(li);
   }

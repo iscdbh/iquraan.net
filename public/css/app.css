@@ -218,10 +218,11 @@ dialog.pick { width: min(94vw, 460px); }
 .x { border: 0; background: none; font-size: 18px; color: var(--muted); cursor: pointer; padding: 6px; }
 .pick-filter { width: 100%; font: inherit; font-size: 16px; padding: 10px 14px; margin: 12px 0 8px; border-radius: 12px; border: 1px solid var(--line); background: #fff; }
 .surah-list { list-style: none; margin: 0; padding: 0; max-height: 64dvh; overflow: auto; }
-.surah-list li { display: grid; grid-template-columns: 40px 1fr auto; align-items: center; gap: 10px; padding: 9px 6px; border-bottom: 1px solid var(--line); cursor: pointer; border-radius: 10px; }
+.surah-list li { display: grid; grid-template-columns: 42px 1fr auto; align-items: center; gap: 10px; padding: 9px 6px; border-bottom: 1px solid var(--line); cursor: pointer; border-radius: 10px; }
 .surah-list li[hidden] { display: none; }
 .surah-list li.on { background: var(--gold-soft); }
-.surah-list .num { display: grid; place-items: center; width: 34px; height: 34px; font-family: 'Amiri', serif; font-weight: 700; font-size: 14px; color: #6b4f12; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cg fill='none' stroke='%23a8843a'%3E%3Cpath stroke-width='1.6' d='M20 2.5l4.1 4.6 6.1-.8.8 6.1 4.6 4.1-4.6 4.1-.8 6.1-6.1.8L20 37.5l-4.1-4.6-6.1.8-.8-6.1L4.4 23.5 0 0' opacity='0'/%3E%3Cpath stroke-width='1.5' d='M20 3l3.6 4.3 5.5-.9.6 5.5 5.1 2.4-2.5 5 2.5 5-5.1 2.4-.6 5.5-5.5-.9L20 37l-3.6-4.3-5.5.9-.6-5.5-5.1-2.4 2.5-5-2.5-5 5.1-2.4.6-5.5 5.5.9z'/%3E%3Ccircle cx='20' cy='20' r='11.6' stroke-width='1.2'/%3E%3Ccircle cx='20' cy='20' r='10' stroke-width='.6' opacity='.7'/%3E%3C/g%3E%3Ccircle cx='20' cy='20' r='9.6' fill='%23fffaf0'/%3E%3C/svg%3E") center / contain no-repeat; }
+.surah-list .num { display: grid; place-items: center; width: 38px; height: 38px; line-height: 1; font-family: 'Amiri', serif; font-weight: 700; font-size: 14px; color: #6b4f12; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cg fill='none' stroke='%23a8843a'%3E%3Cpath stroke-width='1.6' d='M20 2.5l4.1 4.6 6.1-.8.8 6.1 4.6 4.1-4.6 4.1-.8 6.1-6.1.8L20 37.5l-4.1-4.6-6.1.8-.8-6.1L4.4 23.5 0 0' opacity='0'/%3E%3Cpath stroke-width='1.5' d='M20 3l3.6 4.3 5.5-.9.6 5.5 5.1 2.4-2.5 5 2.5 5-5.1 2.4-.6 5.5-5.5-.9L20 37l-3.6-4.3-5.5.9-.6-5.5-5.1-2.4 2.5-5-2.5-5 5.1-2.4.6-5.5 5.5.9z'/%3E%3Ccircle cx='20' cy='20' r='11.6' stroke-width='1.2'/%3E%3Ccircle cx='20' cy='20' r='10' stroke-width='.6' opacity='.7'/%3E%3C/g%3E%3Ccircle cx='20' cy='20' r='9.6' fill='%23fffaf0'/%3E%3C/svg%3E") center / contain no-repeat; }
+.surah-list .num.n3 { font-size: 11px; letter-spacing: -.4px; }
 .surah-list .name { font-family: 'Amiri', serif; font-size: 20px; font-weight: 700; }
 .surah-list .pg { font-size: 13px; color: var(--muted); }
 .juz-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 14px; }
@@ -342,4 +343,5 @@ body.wide.present .mushaf-wrap { padding: 0; }
 body.wide.present .mushaf-page { padding: 0 3%; }
 body.wide.present .sheet { padding-bottom: 10px; }
 /* أرقام الآيات الثلاثية داخل الزخرفة */
-.ayah-no.n3 { font-size: .56em; width: 1.75em; height: 1.75em; vertical-align: -.5em; letter-spacing: -.04em; }
+.ayah-no.n2 { font-size: .56em; width: 1.65em; height: 1.65em; vertical-align: -.375em; letter-spacing: -.04em; }
+.ayah-no.n3 { font-size: .4em; width: 2.55em; height: 2.55em; vertical-align: -.65em; letter-spacing: -.06em; }
