@@ -52,7 +52,7 @@ function onMessage(m) {
   $('tv-wait').hidden = true;
   $('tv-show').hidden = false;
   const i = typeof m.i === 'number' ? m.i : -1;
-  const p = m.t === 'page' ? m.p : (i >= 0 ? quran.words[i].page : m.p);
+  const p = m.p || (i >= 0 ? quran.words[i].page : 0);
   if (p && p !== shown) showPage(p);
   if (m.t !== 'page') markCurrent($('tv-mushaf'), i, true, [innerHeight * 0.2, innerHeight * 0.25]);
 }

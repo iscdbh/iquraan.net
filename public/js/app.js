@@ -260,12 +260,21 @@ function arrive() {
   setTimeout(() => zoomOn($('sheet'), el), 40);
 }
 
+// آخر كلمة في كل صفحة
+const pageLastWord = (p) => { const vs = quran.pageVerses[p]; return quran.verses[vs[vs.length - 1]].last; };
+let autoAdvanced = 0; // الصفحة التي قلبناها تلقائياً عند آخر كلمة فيها
+
 function moveTo(i) {
   // وصول بعد بحث: أول تثبيت، أو قفزة بعيدة عن الموضع السابق
   const far = current < 0 || Math.abs(i - current) > 40;
   current = i;
-  display({ t: 'pos', i, majlis: getProfile()?.majlis || '' });
-  const p = quran.words[i].page;
+  let p = quran.words[i].page;
+  // بعد القلب التلقائي: لا نرجع للصفحة السابقة إذا ثبت المتتبع على آخر كلماتها مرة أخرى
+  if (autoAdvanced && p === autoAdvanced && i >= pageLastWord(p) - 3) p = autoAdvanced + 1;
+  else if (p !== autoAdvanced) autoAdvanced = 0;
+  // وصل القارئ لآخر كلمة في الصفحة: نقلبها فوراً ليرى بداية الصفحة التالية ويواصل
+  if (i === pageLastWord(p) && p < 604 && !far) { autoAdvanced = p; p += 1; }
+  display({ t: 'pos', i, p, majlis: getProfile()?.majlis || '' });
   if (p !== shownPage || far) goPage(p, far);
   else highlight();
 }
@@ -599,6 +608,7 @@ function noteFor(i) {
 fetch('/data/profile.json').then((r) => r.json()).then((p) => { wordProfile = p; if (pron) pron.setProfile(p); }).catch(() => {});
 const newPron = () => { const p = new PronChecker(pronRef); p.setWatch(watchList); p.setProfile(wordProfile); return p; };
 let pronRef = null, pron = null, asm = null, evTimer = 0, evSeen = 0, lastLock = -1, lockStreak = 0, pendingSkip = null;
+let momentum = 0, lastSeqAt = 0, pendingFar = null;
 const lockLog = (window.__iqLocks = []);
 const shownErrors = new Map(); // رقم الخطأ ← موضع الكلمة
 function tilawaLib() {
@@ -649,7 +659,7 @@ async function startTilawa(prepared) {
   }
   tSession = tilawa.startFreeRecitation({ confirm: { after: 'next-word' } });
   pron = pronRef ? newPron() : null;
-  asm = new WordAssembler(); evSeen = 0; lastLock = -1; lockStreak = 0; pendingSkip = null;
+  asm = new WordAssembler(); evSeen = 0; lastLock = -1; lockStreak = 0; pendingSkip = null; momentum = 0; pendingFar = null;
   tSession.subscribe(onTilawaEvent);
   // نقرأ ما سمعه المحرك من حروف وحركات أولاً بأول، ونجمعه كلمات
   clearInterval(evTimer);
@@ -677,15 +687,48 @@ async function startTilawa(prepared) {
   return true;
 }
 
+/* ===== الأولوية لمواصلة القراءة في نفس الموضع =====
+   إذا كان القارئ يقرأ آيات متتالية، نفضّل من مواضع المتتبع ما يكمل قراءته (في الصفحة نفسها أو بعدها مباشرة)
+   حتى لو لم يكن الأول في الترتيب. ولا ننتقل لموضع بعيد إلا إذا تأكد عدة مرات متتالية وهو يتقدم. */
+const NEAR_BACK = 8, NEAR_AHEAD = 30;
+function choosePosition(e) {
+  const cands = (e.observed || []).map((c) => ({ w: c, i: quran.wordAt(c.word) })).filter((c) => c.i >= 0);
+  if (!cands.length || (e.state !== 'locked' && e.state !== 'ambiguous')) return null;
+  const now = performance.now();
+  if (now - lastSeqAt > 8000) momentum = Math.min(momentum, 2); // بعد صمت طويل تضعف الثقة بالمواصلة
+  // أول موضع: نقبل الأفضل إذا كان مثبتاً
+  if (current < 0) return e.state === 'locked' ? cands[0] : null;
+  const near = cands.find((c) => c.i >= current - NEAR_BACK && c.i <= current + NEAR_AHEAD);
+  if (near) {
+    pendingFar = null;
+    const d = near.i - current;
+    if (d >= 1 && d <= 4) { momentum = Math.min(momentum + 1, 20); lastSeqAt = now; }
+    return near;
+  }
+  if (e.state !== 'locked') return null;
+  // موضع بعيد: نتحقق قبل الانتقال
+  const top = cands[0];
+  if (pendingFar && top.i >= pendingFar.last && top.i <= pendingFar.last + 8) { pendingFar.n++; pendingFar.last = top.i; }
+  else pendingFar = { n: 1, last: top.i, t0: now };
+  const need = momentum >= 3 ? 4 : 2;
+  const wait = momentum >= 3 ? 2500 : 900;
+  if (pendingFar.n >= need && now - pendingFar.t0 >= wait) {
+    pendingFar = null; momentum = 0; autoAdvanced = 0;
+    return top;
+  }
+  return null;
+}
+
 function onTilawaEvent(e) {
   if (devMode && e.type !== 'capabilities') devEvents.push(e);
   if (e.type === 'position') {
-    if (e.state === 'ambiguous') { status('هذه الآية تتكرر في أكثر من موضع… تابع القراءة'); return; }
     if (e.state === 'lost' && current >= 0) { status('نبحث عن موضع القراءة…'); return; }
-    const w = e.observed && e.observed[0];
-    if (!w || e.state !== 'locked') return;
-    const i = quran.wordAt(w.word);
-    if (i < 0) return;
+    const pick = choosePosition(e);
+    if (!pick) {
+      if (e.state === 'ambiguous') status('هذه الآية تتكرر في أكثر من موضع… تابع القراءة');
+      return;
+    }
+    const { w, i } = pick;
     if (pron) {
       const g = pron.index(w.word);
       lockLog.push(`${w.word.ayah}:${w.word.word}`); if (lockLog.length > 300) lockLog.shift();
