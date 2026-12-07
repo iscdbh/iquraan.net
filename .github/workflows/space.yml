@@ -45,15 +45,37 @@ jobs:
         run: |
           pip install -q "huggingface_hub>=0.30"
           python - <<'PY'
-          import os, re
+          import os, re, sys
           from huggingface_hub import HfApi
-          api = HfApi(token=os.environ['HF_TOKEN'])
-          user = api.whoami()['name']
+
+          def fail(msg):
+              # an annotation is readable from the run page and the public API (the token itself is never printed)
+              print(f'::error title=Hugging Face::{msg}')
+              sys.exit(1)
+
+          token = os.environ['HF_TOKEN'].strip()
+          if not token.startswith('hf_'):
+              fail('HF_TOKEN is not a Hugging Face access token: it must start with hf_ '
+                   '(create one at huggingface.co/settings/tokens, type Write)')
+          api = HfApi(token=token)
+          try:
+              who = api.whoami()
+          except Exception as e:
+              fail(f'Hugging Face rejected HF_TOKEN ({type(e).__name__}): create a new Write token and replace the secret')
+          user = who['name']
+          role = (who.get('auth') or {}).get('accessToken', {}).get('role')
+          print(f'Hugging Face user: {user}, token role: {role}')
           repo = f'{user}/iquraan-muaalem'
-          api.create_repo(repo, repo_type='space', space_sdk='docker', exist_ok=True)
-          api.upload_folder(folder_path='space', repo_id=repo, repo_type='space',
-                            commit_message=f"Deploy {os.environ.get('GITHUB_SHA', '')[:7]} from GitHub",
-                            ignore_patterns=['__pycache__/*', '*.pyc'])
+          try:
+              api.create_repo(repo, repo_type='space', space_sdk='docker', exist_ok=True)
+          except Exception as e:
+              fail(f'Could not create the Space {repo} (token role: {role}; it needs Write): {type(e).__name__}: {str(e)[:300]}')
+          try:
+              api.upload_folder(folder_path='space', repo_id=repo, repo_type='space',
+                                commit_message=f"Deploy {os.environ.get('GITHUB_SHA', '')[:7]} from GitHub",
+                                ignore_patterns=['__pycache__/*', '*.pyc'])
+          except Exception as e:
+              fail(f'Could not upload to the Space {repo}: {type(e).__name__}: {str(e)[:300]}')
           url = 'https://' + re.sub(r'[^a-z0-9-]', '-', repo.replace('/', '-').lower()) + '.hf.space'
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write(f'url={url}\n')
