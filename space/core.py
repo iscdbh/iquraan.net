@@ -50,6 +50,9 @@ def load(path=None):
             # containers may report the host's cores: TORCH_THREADS says how many we really have
             torch.set_num_threads(max(1, int(os.environ.get('TORCH_THREADS') or os.cpu_count() or 1)))
             _model = Muaalem(path or os.environ.get('MUAALEM_MODEL', 'obadx/muaalem-model-v3_2'), device='cpu')
+            if os.environ.get('MUAALEM_INT8') == '1':
+                # 8-bit weights for the linear layers: ~1.5x faster on CPU, same hearing in our tests
+                _model.model = torch.ao.quantization.quantize_dynamic(_model.model, {torch.nn.Linear}, dtype=torch.qint8)
     return _model
 
 
@@ -311,6 +314,10 @@ def check(wave, s, a, w0=0, w1=None, debug=False, stops=()):
             if extra:
                 heard = chance(extra[0], f0, f1)
             strict = e.error_type == 'normal'
+            # a short vowel swallowed inside a phrase (لِيَبْلُوَكُمْ said fast) is rarely a real mistake;
+            # a dropped final vowel in connected reading (ٱلْمُلْكْ وَهُوَ) is, so only the first needs more proof
+            if op == 'delete' and e.error_type != 'normal' and li < last:
+                strict = True
             if not miss and extra and all(c in e.expected_ph for c in extra):
                 why = 'longer'                  # the same sound held longer: a madd length, not a letter
             elif doubt is not None and doubt >= (0.02 if strict else DOUBT):

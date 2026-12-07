@@ -1198,11 +1198,11 @@ function showWordPop(i, el) {
   const left = Math.max(8, Math.min(innerWidth - pr.width - 8, r.left + r.width / 2 - pr.width / 2));
   const top = r.top - pr.height - 10 > 60 ? r.top - pr.height - 10 : r.bottom + 10;
   pop.style.left = left + 'px'; pop.style.top = top + 'px';
-  popWord = i;
+  popWord = i; popScroll = scrollY;
 }
-let popWord = -1;
+let popWord = -1, popScroll = 0;
 function hideWordPop() { if (!$('word-pop').hidden) { $('word-pop').hidden = true; popWord = -1; return true; } return false; }
-addEventListener('scroll', hideWordPop, { passive: true });
+addEventListener('scroll', () => { if (Math.abs(scrollY - popScroll) > 60) hideWordPop(); }, { passive: true });
 
 function renderErrorList() {
   const list = $('errors-list');
