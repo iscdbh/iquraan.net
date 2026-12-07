@@ -35,27 +35,22 @@
 
     <button type="submit" class="btn primary">متابعة</button>
   </form>
-</section>
-
-<!-- الدخول اللاحق: تأكيد فقط -->
-<section id="screen-confirm" class="screen center">
-  <div class="card">
-    <div class="brand small">آي قرآن</div>
-    <p class="lead">حيّاكم الله</p>
-    <div class="majlis-name" id="confirm-majlis"></div>
-    <div class="muted" id="confirm-country"></div>
-    <button id="confirm-go" class="btn primary">تأكيد ومتابعة</button>
-    <button id="confirm-edit" class="btn link">تغيير البيانات</button>
+  <div id="live-now" class="live-now" hidden>
+    <p class="live-title"><i class="live-pulse"></i><span id="live-count"></span></p>
+    <div id="live-list" class="live-list" aria-live="polite"></div>
   </div>
 </section>
 
 <!-- صفحة التلاوة -->
 <section id="screen-read" class="screen">
   <header class="topbar">
-    <div class="live"><span class="dot"></span><span id="live-name"></span></div>
+    <button id="live-btn" class="live" type="button" aria-label="اسم المجلس، اضغط لتغييره"><span class="dot"></span><span id="live-name"></span></button>
     <div class="tools">
       <span id="cast-wrap" class="chip cast-chip" hidden><google-cast-launcher></google-cast-launcher></span>
-      <button id="errors-btn" class="chip" type="button" aria-label="تنبيه الأخطاء"><i class="err-dot"></i><span>الأخطاء</span></button>
+      <button id="errors-btn" class="chip" type="button" aria-label="إظهار الأخطاء أو إخفاؤها"><i class="err-dot"></i><span>الأخطاء</span></button>
+      <button id="errors-list-btn" class="chip icon" type="button" aria-label="قائمة الأخطاء">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
       <button id="tv-btn" class="chip" type="button" aria-label="عرض على شاشة المجلس">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v11H3zM8 20h8M12 16v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>الشاشة</span>
       </button>

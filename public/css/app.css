@@ -97,8 +97,24 @@ body {
 .chip svg { width: 16px; height: 16px; }
 .chip.on { background: var(--green); color: #fff; border-color: var(--green); }
 .err-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--red); }
-#errors-btn.off { color: var(--muted); }
-#errors-btn.off .err-dot { background: #c9c1b1; }
+#errors-btn.off { color: var(--muted); opacity: .55; filter: grayscale(1); }
+#errors-btn.off .err-dot { background: #b9b2a4; }
+.chip.icon { padding: 6px 8px; }
+/* اسم المجلس (زر لتغييره) */
+button.live { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; font-size: 16px; color: inherit; cursor: pointer; text-align: start; }
+/* المجالس التي تقرأ الآن */
+.live-now { margin-top: 22px; max-width: 420px; }
+.live-now[hidden] { display: none; }
+.live-title { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 0 10px; color: #17804a; font-weight: 700; font-size: 15px; }
+.live-pulse { width: 9px; height: 9px; border-radius: 50%; background: #1f9d55; animation: live-pulse 1.6s infinite; }
+@keyframes live-pulse { 0% { box-shadow: 0 0 0 0 rgba(31, 157, 85, .6); } 70%, 100% { box-shadow: 0 0 0 10px rgba(31, 157, 85, 0); } }
+.live-list { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.live-chip {
+  font-family: 'Amiri', serif; font-weight: 700; font-size: 19px; line-height: 1.5; color: #fff;
+  background: #1f9d55; border-radius: 999px; padding: 1px 14px 3px; min-width: 2.6em;
+  animation: live-blink 2.4s ease-in-out infinite;
+}
+@keyframes live-blink { 0%, 100% { opacity: .45; box-shadow: none; } 50% { opacity: 1; box-shadow: 0 0 14px rgba(31, 157, 85, .75); } }
 .code-input { width: 100%; font: inherit; font-size: 32px; letter-spacing: .4em; text-align: center; padding: 10px; border-radius: 12px; border: 1px solid var(--line); direction: ltr; }
 
 /* ===== المصحف: صفحة كاملة بعرض الشاشة مثل صفحات المصحف ===== */

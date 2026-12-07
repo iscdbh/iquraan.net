@@ -10,6 +10,10 @@ export default {
         { headers: { 'cache-control': 'no-store' } },
       );
     }
+    // المجالس التي تقرأ الآن (أول حرفين من اسم المجلس فقط، للخصوصية)
+    if (url.pathname === '/api/live') {
+      return env.LIVE.get(env.LIVE.idFromName('all')).fetch(request);
+    }
     const m = url.pathname.match(/^\/api\/room\/(\d{4})$/);
     if (m) {
       if (request.headers.get('Upgrade') !== 'websocket') return new Response('websocket only', { status: 426 });
@@ -19,6 +23,37 @@ export default {
     return env.ASSETS.fetch(request);
   },
 };
+
+// قائمة المجالس التي تقرأ الآن: كل مجلس يرسل نبضة كل دقيقة والميكروفون يعمل، ويُحذف إذا انقطعت
+export class Live extends DurableObject {
+  // تُحفظ في تخزين الكائن، لأن الذاكرة تُمسح إذا خمل بين النبضات
+  async load() {
+    if (!this.m) this.m = new Map(Object.entries((await this.ctx.storage.get('m')) || {}));
+    return this.m;
+  }
+
+  async fetch(request) {
+    const m = await this.load(), now = Date.now();
+    let changed = false;
+    for (const [k, v] of m) if (now - v.t > 150000) { m.delete(k); changed = true; }
+    if (request.method === 'POST') {
+      const b = await request.json().catch(() => null);
+      const id = String(b?.id || '').slice(0, 40);
+      if (!id) return new Response('bad request', { status: 400 });
+      if (b.off) m.delete(id);
+      else {
+        const i = String(b.i || '').replace(/[^\p{L} ]/gu, '').trim().slice(0, 5);
+        m.delete(id); // الأحدث في آخر القائمة
+        m.set(id, { i: i || '•', t: now });
+        while (m.size > 300) m.delete(m.keys().next().value);
+      }
+      changed = true;
+    }
+    if (changed) await this.ctx.storage.put('m', Object.fromEntries(m));
+    const list = [...m.values()].map((v) => v.i);
+    return Response.json({ n: list.length, list: list.slice(-40) }, { headers: { 'cache-control': 'no-store' } });
+  }
+}
 
 // غرفة واحدة لكل رمز: الشاشة تستقبل، وجوال القارئ يرسل موضع الكلمة الحالية
 export class Room extends DurableObject {

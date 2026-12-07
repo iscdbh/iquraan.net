@@ -61,6 +61,7 @@ function saveProfile(p) {
 
 async function openSetup(existing) {
   show('screen-setup');
+  watchLive(true);
   const sel = $('country');
   $('majlis').value = existing?.majlis || '';
   fillCountries(sel, existing?.country || 'BH');
@@ -81,13 +82,11 @@ $('setup-form').addEventListener('submit', (e) => {
   openRead(p);
 });
 
-function openConfirm(p) {
-  show('screen-confirm');
-  $('confirm-majlis').textContent = p.majlis;
-  $('confirm-country').textContent = countryName(p.country);
-}
-$('confirm-go').addEventListener('click', () => openRead(getProfile()));
-$('confirm-edit').addEventListener('click', () => openSetup(getProfile()));
+// الضغط على اسم المجلس أعلى المصحف: تغيير الاسم أو الدولة
+$('live-btn').addEventListener('click', () => {
+  if (listening) stopListening();
+  openSetup(getProfile());
+});
 
 /* ===================== المصحف ===================== */
 let quran = null;
@@ -455,6 +454,7 @@ for (const id of ['surah-dialog', 'juz-dialog']) {
 
 function openRead(p) {
   show('screen-read');
+  watchLive(false);
   // نجهز المحرك في الخلفية من الآن، حتى يكون جاهزاً عند الضغط على الميكروفون
   setTimeout(() => { loadTilawa().then(() => { if (!listening) debug(devMode ? 'وضع التجربة: عند إيقاف الميكروفون يُحفظ ملف لإرساله' : ''); }).catch(() => {}); }, 1200);
   const fromQr = new URLSearchParams(location.search).get('tv');
@@ -714,6 +714,7 @@ async function startTilawa(prepared) {
   document.body.classList.add('listening'); fitWide();
   $('mic').classList.add('on');
   watchWake();
+  liveBeat(true);
   status(current < 0 ? 'ابدأ التلاوة من أي موضع… سيفتح المصحف على الصفحة تلقائياً' : 'نستمع…');
   debug('المحرك: ' + (tilawa.model.tier === 'full' ? 'النموذج الكامل' : 'النموذج الخفيف') + ' — داخل الجهاز');
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* */ }
@@ -921,6 +922,47 @@ function paintCheckLog() {
   t += ` · آخرها ${where} ` + (last.err ? `(تعذر: ${last.err})` : last.skip ? '(لم تُرسل)' : `(${ar((last.ms / 1000).toFixed(1)).replace('.', '٫')} ث، ${last.n ? ar(last.n) + ' خطأ' : 'بلا أخطاء'})`);
   el.textContent = t;
 }
+/* ===== المجالس التي تقرأ الآن: نبضة كل دقيقة والميكروفون يعمل، بأول حرفين من اسم المجلس فقط ===== */
+const LIVE_ID = Math.random().toString(36).slice(2, 12);
+let liveTimer = 0, liveWatch = 0;
+function majlisInitials(name) {
+  let w = (name || '').trim().split(/\s+/).filter(Boolean);
+  while (w.length > 1 && /^(مجلس|آل)$/.test(w[0])) w = w.slice(1);
+  return w.slice(0, 2).map((x) => [...x.replace(/^ال(?=\S{2,})/, '')][0] || '').join(' ');
+}
+function liveBeat(on) {
+  clearInterval(liveTimer);
+  const body = JSON.stringify(on ? { id: LIVE_ID, i: majlisInitials(getProfile()?.majlis) } : { id: LIVE_ID, off: true });
+  if (!on && navigator.sendBeacon) { try { navigator.sendBeacon('/api/live', new Blob([body], { type: 'application/json' })); return; } catch { /* */ } }
+  fetch('/api/live', { method: 'POST', body, headers: { 'Content-Type': 'application/json' }, keepalive: true }).catch(() => {});
+  if (on) liveTimer = setInterval(() => { if (listening) liveBeat(true); }, 60000);
+}
+addEventListener('pagehide', () => { if (listening) liveBeat(false); });
+// في الصفحة الرئيسية: ومضات خضراء بالمجالس التي تقرأ الآن
+function watchLive(on) {
+  clearInterval(liveWatch);
+  if (!on) return;
+  const tick = () => fetch('/api/live', { cache: 'no-store' }).then((r) => r.json()).then(paintLive).catch(() => {});
+  tick();
+  liveWatch = setInterval(tick, 20000);
+}
+function paintLive(d) {
+  const box = $('live-now'), n = d?.n || 0;
+  box.hidden = !n;
+  if (!n) return;
+  $('live-count').textContent = n === 1 ? 'مجلس واحد يقرأ الآن' : n === 2 ? 'مجلسان يقرآن الآن'
+    : `${ar(n)} ${n <= 10 ? 'مجالس تقرأ' : 'مجلساً يقرأ'} الآن`;
+  const list = $('live-list');
+  list.textContent = '';
+  d.list.forEach((x, k) => {
+    const s = document.createElement('span');
+    s.className = 'live-chip';
+    s.textContent = x;
+    s.style.animationDelay = `${((k * 0.61) % 2.4).toFixed(2)}s`;
+    list.appendChild(s);
+  });
+}
+
 const M_TYPE = { tashkeel: 'خطأ في الحركة', replace: 'خطأ في الحرف', delete: 'حرف ناقص', insert: 'زيادة في النطق' };
 function onMuaalem({ from, to, errors }) {
   const first = new Map();
@@ -1051,6 +1093,7 @@ async function startListening() {
 
 function stopListening() {
   listening = false;
+  liveBeat(false);
   muaalem?.stop();
   clearInterval(wakeTimer); clearInterval(keepTimer); $('wake').hidden = true;
   clearInterval(evTimer);
@@ -1230,19 +1273,26 @@ function renderErrorList() {
   }
 }
 
+function setMarkErrors(on) {
+  markErrors = on;
+  try { localStorage.setItem('iquraan.errors', on ? 'on' : 'off'); } catch { /* */ }
+  for (const i of wrong) { const el = document.querySelector(`#page .w[data-i="${i}"]`); if (el) paintWrong(el, i); }
+  if (!on) hideWordPop();
+  paintErrorCount();
+  display(stateMsg());
+}
+// زر «الأخطاء»: إظهارها وإخفاؤها (يبهت حين تكون مخفية)
 $('errors-btn').addEventListener('click', () => {
+  setMarkErrors(!markErrors);
+  status(markErrors ? 'الأخطاء ظاهرة بالأحمر' : 'الأخطاء مخفية — اضغط «الأخطاء» لإظهارها');
+});
+$('errors-list-btn').addEventListener('click', () => {
   paintCheckLog();
   $('errors-color').checked = markErrors;
   renderErrorList();
   $('errors-dialog').showModal();
 });
-$('errors-color').addEventListener('change', () => {
-  markErrors = $('errors-color').checked;
-  try { localStorage.setItem('iquraan.errors', markErrors ? 'on' : 'off'); } catch { /* */ }
-  for (const i of wrong) { const el = document.querySelector(`#page .w[data-i="${i}"]`); if (el) paintWrong(el, i); }
-  paintErrorCount();
-  display(stateMsg());
-});
+$('errors-color').addEventListener('change', () => setMarkErrors($('errors-color').checked));
 $('errors-clear').addEventListener('click', () => {
   for (const i of [...wrong]) setWrong(i, false);
   renderErrorList();
@@ -1348,6 +1398,7 @@ $('tv-connect').addEventListener('click', (e) => {
     document.querySelector('#screen-loading p').textContent = 'تعذر تحميل المصحف. حدّث الصفحة.';
     return;
   }
+  // مجلس سبق له استعمال الموقع: يفتح مباشرة على آخر صفحة توقف عندها
   const p = getProfile();
-  if (p?.majlis) openConfirm(p); else openSetup(null);
+  if (p?.majlis) openRead(p); else openSetup(null);
 })();
