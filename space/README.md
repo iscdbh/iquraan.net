@@ -23,4 +23,6 @@ Rules: at a stop (waqf) the last letter may be read with sukun or with its harak
 reading (wasl) the last haraka must be right. Skipped words are reported by the site's own tracker, not here.
 Tajweed (madd lengths, ghunna) is not marked yet.
 
+Set the Space variable `CHECK_LOG=1` to log what was heard and why each difference was or wasn't marked.
+
 Deployed automatically from `space/` in the iquraan.net repository by GitHub Actions.
