@@ -848,7 +848,9 @@ function startMuaalem() {
     url = localStorage.getItem('iquraan.check') || url;
   } catch { /* */ }
   if (url === 'off') url = '';
-  muaalem = new Muaalem({ url, quran, onResult: onMuaalem, log: (...a) => { if (devMode) console.log('[المعلم]', ...a); } });
+  muaalem = new Muaalem({ url, quran, onResult: onMuaalem, debug: devMode, keepSec: devMode ? 600 : 150,
+    log: (...a) => { if (devMode) console.log('[المعلم]', ...a); } });
+  muaalem.onNote = paintCheckLog;
   window.__iqMuaalem = muaalem;
   muaalem.wake();
 }
@@ -875,6 +877,21 @@ function watchWake() {
       } else el.hidden = true; // تعذر إيقاظه: يبقى الموقع يعمل بالمتتبع وحده
     }
   }, 250);
+}
+// ملخص الفحص الحرفي في نافذة الأخطاء: هل وصل الخادم، وكم آية فُحصت
+function paintCheckLog() {
+  const el = $('check-log');
+  if (!el || !muaalem?.enabled) return;
+  const h = muaalem.history;
+  if (!h.length) { el.textContent = 'فحص الحروف: لم تُرسل آية بعد'; return; }
+  const ok = h.filter((x) => x.n !== undefined), bad = h.filter((x) => x.err), last = h[h.length - 1];
+  const where = `${ar(last.s)}:${ar(last.a)}`;
+  const n = ok.length;
+  let t = 'فحص الحروف: ' + (n === 0 ? 'لم تُفحص آية بعد' : n === 1 ? 'فُحصت آية واحدة' : n === 2 ? 'فُحصت آيتان'
+    : `فُحصت ${ar(n)} ${n <= 10 ? 'آيات' : 'آية'}`);
+  if (bad.length) t += ` · تعذر ${ar(bad.length)}`;
+  t += ` · آخرها ${where} ` + (last.err ? `(تعذر: ${last.err})` : last.skip ? '(لم تُرسل)' : `(${ar((last.ms / 1000).toFixed(1)).replace('.', '٫')} ث، ${last.n ? ar(last.n) + ' خطأ' : 'بلا أخطاء'})`);
+  el.textContent = t;
 }
 const M_TYPE = { tashkeel: 'خطأ في الحركة', replace: 'خطأ في الحرف', delete: 'حرف ناقص', insert: 'زيادة في النطق' };
 function onMuaalem({ from, to, errors }) {
@@ -1085,9 +1102,16 @@ function handleHeard(text) {
 /* ===================== تصدير تسجيل التطوير ===================== */
 async function exportDev(sess) {
   try {
+    const evidence = sess.evidence(), events = devEvents.splice(0);
+    if (muaalem?.enabled && (muaalem.busy || muaalem.outbox.length)) {
+      status('يُكمل فحص آخر آية قبل حفظ ملف التجربة…');
+      await muaalem.settle();
+    }
     const data = {
       v: 1, at: new Date().toISOString(), ua: navigator.userAgent,
-      model: tilawa?.model, events: devEvents.splice(0), evidence: sess.evidence(),
+      model: tilawa?.model, events, evidence,
+      // الفحص الحرفي: ما أُرسل وما رجع (مع ما سمعه الخادم)، وصوت الجلسة لإعادة التجربة
+      checker: muaalem?.enabled ? { url: muaalem.url, checks: muaalem.history.slice(), audio: muaalem.exportAudio() } : null,
     };
     const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
     const name = 'iquraan-test-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.json';
@@ -1152,6 +1176,7 @@ function renderErrorList() {
 }
 
 $('errors-btn').addEventListener('click', () => {
+  paintCheckLog();
   $('errors-color').checked = markErrors;
   renderErrorList();
   $('errors-dialog').showModal();

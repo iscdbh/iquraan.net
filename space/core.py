@@ -32,6 +32,7 @@ HEARD = 0.6           # the wrong sound must be at least this clear
 MERGE = {(15, 7): 1, (27, 20): 4, (36, 22): 1}
 # Letters that end a word without a sound of their own (madd / silent).
 SILENT_END = set('اىوۥۦ')
+SHORT = set('\u064e\u064f\u0650')   # fatha, damma, kasra
 # Consonant swaps people really make; any other swap is the model mishearing.
 CONFUSABLE = {frozenset(p) for p in (
     'ضظ', 'ضد', 'ظذ', 'ظز', 'ذز', 'ذد', 'ثس', 'ثت', 'صس', 'طت', 'حه', 'عء', 'قك', 'قء', 'قغ', 'غخ', 'سز', 'صز',
@@ -223,6 +224,13 @@ def check(wave, s, a, w0=0, w1=None, debug=False, stops=()):
             return None
         return float(probs[f0:f1, cid[c]].max())
 
+    def wrong_vowel(e):
+        """A short vowel read as another short vowel (ـُ as ـَ): wrong even at a stop."""
+        miss, extra = diff(e)
+        return (e.error_type == 'tashkeel' and e.speech_error_type == 'replace'
+                and any(c in SHORT for c in miss) and any(c in SHORT for c in extra)
+                and 'ه' not in e.preditected_ph and 'ا' not in ''.join(extra))
+
     # where each error falls: (word, letter)
     placed = []
     for e in errs:
@@ -269,8 +277,8 @@ def check(wave, s, a, w0=0, w1=None, debug=False, stops=()):
             why = 'tajweed'
         elif wi in lost:
             why = 'lost-word'
-        elif pause_after[wi] and li >= last:
-            why = 'waqf'                      # sukun or haraka at a stop: both fine
+        elif pause_after[wi] and li >= last and not wrong_vowel(e):
+            why = 'waqf'                      # sukun or the right haraka at a stop: both fine
         elif stop_before and li == 0 and op in ('insert', 'delete'):
             why = 'ibtida'                    # hamzat al-wasl when starting after a stop
         elif wi == 0 and li == 0 or wi == len(spans) - 1 and li >= last:

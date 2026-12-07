@@ -58,12 +58,15 @@ export function phonText(p) {
 }
 
 export class Muaalem {
-  constructor({ url, quran, onResult, log }) {
+  constructor({ url, quran, onResult, log, debug, keepSec }) {
     this.url = (url || '').replace(/\/$/, '');
     this.quran = quran;
     this.onResult = onResult;
     this.log = log || (() => {});
-    this.ring = new Ring(KEEP);
+    this.debug = !!debug;     // وضع التجربة: يعيد الخادم ما سمعه ولماذا علّم أو تجاوز
+    this.keep = (keepSec || KEEP / RATE) * RATE;
+    this.ring = new Ring(this.keep);
+    this.history = [];        // سجل الفحوص (يظهر ملخصه في نافذة الأخطاء، ويُحفظ كاملاً في ملف التجربة)
     this.times = new Map();   // رقم الكلمة ← {s, e} من المتتبع (مللي ثانية في زمن الجلسة)
     this.lockT = new Map();
     this.run = null;
@@ -183,9 +186,31 @@ export class Muaalem {
     if (from > r.from && tm.get(from - 1)) t0 = Math.min(t0, tm.get(from - 1).e);
     if (t0 === undefined) t0 = (lk.get(from - 1) ?? (lk.get(from) ?? this.nowMs) - 2500);
     let t1 = tm.get(r.to)?.e ?? tm.get(r.to + 1)?.s ?? lk.get(r.to + 1) ?? ((lk.get(r.to) ?? this.nowMs) + 1500);
-    t0 = Math.max(0, t0 - PAD_START, this.nowMs - KEEP / 16);
+    t0 = Math.max(0, t0 - PAD_START, this.nowMs - this.keep / 16);
     t1 = Math.min(t1 + PAD_END, this.nowMs);
     return { from, t0, t1 };
+  }
+
+  // انتظار انتهاء ما بقي من فحوص (قبل حفظ ملف التجربة)
+  async settle(maxMs = 25000) {
+    const end = performance.now() + maxMs;
+    while (performance.now() < end && (this.busy || this.outbox.length || this.run)) await new Promise((r) => setTimeout(r, 300));
+  }
+
+  note(e) {
+    this.history.push({ at: Date.now(), ...e });
+    if (this.history.length > 80) this.history.shift();
+    this.onNote?.();
+  }
+
+  // صوت الجلسة (آخر ما في الذاكرة) لملف التجربة: µ-law بترميز base64، ومعه بدايته بزمن الجلسة
+  exportAudio() {
+    const n = Math.min(this.ring.total, this.keep);
+    const wave = this.ring.slice(this.ring.total - n, this.ring.total);
+    const bytes = mulaw(wave);
+    let bin = '';
+    for (let k = 0; k < bytes.length; k += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(k, k + 0x8000));
+    return { rate: RATE, fmt: 'mulaw', startMs: Math.round((this.ring.total - n) / 16), b64: btoa(bin) };
   }
 
   async pump() {
@@ -194,16 +219,19 @@ export class Muaalem {
     const k = this.outbox.findIndex((r) => r.due <= now);
     if (k < 0) return;
     const r = this.outbox.splice(k, 1)[0];
-    if (now < this.pausedUntil) return;
-    const { from, t0, t1 } = this.span(r);
-    if (t1 - t0 < 700 || t1 - t0 > 40000) { this.log('مقطع غير صالح', r, t0, t1); return this.pump(); }
-    const wave = this.ring.slice(t0 * 16, t1 * 16);
     const V = this.quran.verses[r.v];
+    const base = { s: V.s, a: V.a, w0: r.from - V.first, w1: r.to - V.first };
+    if (now < this.pausedUntil) { this.note({ ...base, skip: 'paused' }); return; }
+    const { from, t0, t1 } = this.span(r);
+    base.w0 = from - V.first; base.t0 = Math.round(t0); base.t1 = Math.round(t1);
+    if (t1 - t0 < 700 || t1 - t0 > 40000) { this.note({ ...base, skip: 'bad-span' }); this.log('مقطع غير صالح', r, t0, t1); return this.pump(); }
+    const wave = this.ring.slice(t0 * 16, t1 * 16);
     // علامات الوقف في المصحف (صلى، قلى، ج، م، لا، ∴): الوقف عندها متوقع
     const stops = [];
     for (let i = from; i <= r.to; i++) if (/[\u06D6-\u06DB]/.test(this.quran.words[i].text)) stops.push(i - V.first);
-    const q = `s=${V.s}&a=${V.a}&w0=${from - V.first}&w1=${r.to - V.first}&fmt=mulaw&stops=${stops.join(',')}`;
+    const q = `s=${V.s}&a=${V.a}&w0=${from - V.first}&w1=${r.to - V.first}&fmt=mulaw&stops=${stops.join(',')}${this.debug ? '&debug=1' : ''}`;
     this.busy = true;
+    const sent = performance.now();
     try {
       const res = await fetch(`${this.url}/check?${q}`, { method: 'POST', body: mulaw(wave), headers: { 'Content-Type': 'application/octet-stream' } });
       if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -211,8 +239,10 @@ export class Muaalem {
       this.fails = 0; this.ready = true; this.lastUse = performance.now();
       const errors = (data.errors || []).map((e) => ({ ...e, i: V.first + e.w })).filter((e) => e.i >= from && e.i <= r.to);
       this.log(`${V.s}:${V.a} [${from - V.first}-${r.to - V.first}] ${((t1 - t0) / 1000).toFixed(1)}ث → ${errors.length} خطأ ` + JSON.stringify(errors.map((e) => [e.word, e.l, e.type, e.op, e.exp, e.got])));
+      this.note({ ...base, ms: Math.round(performance.now() - sent), n: errors.length, res: this.debug ? data : undefined });
       this.onResult({ from, to: r.to, errors });
     } catch (err) {
+      this.note({ ...base, ms: Math.round(performance.now() - sent), err: String(err?.message || err) });
       this.log('تعذر الفحص: ' + (err?.message || err));
       if (++this.fails >= 3) { this.pausedUntil = performance.now() + 60000; this.fails = 0; this.wake(); }
     } finally {

@@ -58,7 +58,7 @@ def health():
 async def check(request: Request,
                 s: int = Query(..., ge=1, le=114), a: int = Query(..., ge=1, le=286),
                 w0: int = Query(0, ge=0), w1: int | None = Query(None, ge=0),
-                fmt: str = Query('mulaw'), stops: str = Query('')):
+                fmt: str = Query('mulaw'), stops: str = Query(''), debug: int = Query(0)):
     global waiting
     body = await request.body()
     if len(body) > core.MAX_SECONDS * 16000 * 2 + 64:
@@ -81,11 +81,14 @@ async def check(request: Request,
     t0 = time.time()
     try:
         stop_set = {int(x) for x in stops.split(',') if x.strip().isdigit()}
-        res = await run_in_threadpool(core.check, wave, s, a, w0, w1, LOG, stop_set)
+        res = await run_in_threadpool(core.check, wave, s, a, w0, w1, LOG or bool(debug), stop_set)
         if LOG:
-            print(f"{s}:{a} [{w0}-{w1}] {len(wave) / 16000:.1f}s pauses={res.pop('pauses')} stops={sorted(stop_set)}\n"
-                  f"  ref  {res.pop('ref')}\n  pred {res.pop('pred')}\n  marked {[(e['word'], e['l'], e['exp'], e['got']) for e in res['errors']]}\n"
-                  f"  skipped {res.pop('skipped')}", flush=True)
+            print(f"{s}:{a} [{w0}-{w1}] {len(wave) / 16000:.1f}s pauses={res['pauses']} stops={sorted(stop_set)}\n"
+                  f"  ref  {res['ref']}\n  pred {res['pred']}\n  marked {[(e['word'], e['l'], e['exp'], e['got']) for e in res['errors']]}\n"
+                  f"  skipped {res['skipped']}", flush=True)
+        if not debug:  # what was heard and why each difference was (not) marked: only for ?debug=1 on the site
+            for k in ('ref', 'pred', 'pauses', 'skipped'):
+                res.pop(k, None)
     except ValueError as e:
         raise HTTPException(400, str(e))
     finally:
