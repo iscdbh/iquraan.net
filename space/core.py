@@ -46,7 +46,8 @@ def load(path=None):
     global _model
     with _load_lock:
         if _model is None:
-            torch.set_num_threads(max(1, os.cpu_count() or 1))
+            # containers may report the host's cores: TORCH_THREADS says how many we really have
+            torch.set_num_threads(max(1, int(os.environ.get('TORCH_THREADS') or os.cpu_count() or 1)))
             _model = Muaalem(path or os.environ.get('MUAALEM_MODEL', 'obadx/muaalem-model-v3_2'), device='cpu')
     return _model
 

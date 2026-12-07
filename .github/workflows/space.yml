@@ -1,7 +1,7 @@
-# Deploys space/ (the letter-level recitation checker) to a free Hugging Face Space,
+# Deploys space/ (the letter-level recitation checker) to Modal (serverless CPU, free monthly credits),
 # then points the site at it (public/js/config.js → CHECK_URL).
-# Needs one repository secret: HF_TOKEN (a Hugging Face token with write access).
-name: Recitation checker (Hugging Face)
+# Needs two repository secrets from modal.com → Settings → API Tokens: MODAL_TOKEN_ID and MODAL_TOKEN_SECRET.
+name: Recitation checker (Modal)
 
 on:
   push:
@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: hf-space
+  group: checker-deploy
   cancel-in-progress: false
 
 jobs:
@@ -22,13 +22,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Token present?
+      - name: Tokens present?
         id: tok
         env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
         run: |
-          if [ -z "$HF_TOKEN" ]; then
-            echo "HF_TOKEN is not set yet; nothing to deploy." >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$MODAL_TOKEN_ID" ] || [ -z "$MODAL_TOKEN_SECRET" ]; then
+            echo "MODAL_TOKEN_ID / MODAL_TOKEN_SECRET are not set yet; nothing to deploy." >> "$GITHUB_STEP_SUMMARY"
             echo "skip=1" >> "$GITHUB_OUTPUT"
           fi
 
@@ -37,53 +38,40 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Upload space/ to the Space
+      - name: Deploy to Modal
         id: up
         if: steps.tok.outputs.skip != '1'
         env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
         run: |
-          pip install -q "huggingface_hub>=0.30"
-          python - <<'PY'
-          import os, re, sys
-          from huggingface_hub import HfApi
+          pip install -q modal
+          export MODAL_TOKEN_ID="$(echo "$MODAL_TOKEN_ID" | tr -d '[:space:]')"
+          export MODAL_TOKEN_SECRET="$(echo "$MODAL_TOKEN_SECRET" | tr -d '[:space:]')"
+          cd space
+          set -o pipefail
+          if ! modal deploy modal_app.py 2>&1 | tee deploy.log; then
+            echo "::error title=Modal::$(grep -iE 'error|denied|invalid|limit' deploy.log | tail -3 | tr '\n' ' ' | cut -c1-400)"
+            exit 1
+          fi
+          URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.modal\.run' deploy.log | head -1)
+          if [ -z "$URL" ]; then echo "::error title=Modal::deployed, but no web address found in the output"; exit 1; fi
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "Checker: $URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Checker::$URL"
 
-          def fail(msg):
-              # an annotation is readable from the run page and the public API (the token itself is never printed)
-              print(f'::error title=Hugging Face::{msg}')
-              sys.exit(1)
+      - name: Wake it and check it answers
+        if: steps.tok.outputs.skip != '1'
+        env:
+          URL: ${{ steps.up.outputs.url }}
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf --max-time 60 "$URL/" | tee health.json | grep -q '"ready":true'; then cat health.json; exit 0; fi
+            sleep 10
+          done
+          echo "::warning title=Checker::not ready after 5 minutes (it may still be starting)"
 
-          token = os.environ['HF_TOKEN'].strip()
-          if not token.startswith('hf_'):
-              fail('HF_TOKEN is not a Hugging Face access token: it must start with hf_ '
-                   '(create one at huggingface.co/settings/tokens, type Write)')
-          api = HfApi(token=token)
-          try:
-              who = api.whoami()
-          except Exception as e:
-              fail(f'Hugging Face rejected HF_TOKEN ({type(e).__name__}): create a new Write token and replace the secret')
-          user = who['name']
-          role = (who.get('auth') or {}).get('accessToken', {}).get('role')
-          print(f'Hugging Face user: {user}, token role: {role}')
-          repo = f'{user}/iquraan-muaalem'
-          try:
-              api.create_repo(repo, repo_type='space', space_sdk='docker', exist_ok=True)
-          except Exception as e:
-              fail(f'Could not create the Space {repo} (token role: {role}; it needs Write): {type(e).__name__}: {str(e)[:300]}')
-          try:
-              api.upload_folder(folder_path='space', repo_id=repo, repo_type='space',
-                                commit_message=f"Deploy {os.environ.get('GITHUB_SHA', '')[:7]} from GitHub",
-                                ignore_patterns=['__pycache__/*', '*.pyc'])
-          except Exception as e:
-              fail(f'Could not upload to the Space {repo}: {type(e).__name__}: {str(e)[:300]}')
-          url = 'https://' + re.sub(r'[^a-z0-9-]', '-', repo.replace('/', '-').lower()) + '.hf.space'
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
-              f.write(f'url={url}\n')
-          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
-              f.write(f'Space: https://huggingface.co/spaces/{repo}\n\nChecker: {url}\n')
-          PY
-
-      - name: Point the site at the Space
+      - name: Point the site at the checker
         if: steps.tok.outputs.skip != '1'
         env:
           URL: ${{ steps.up.outputs.url }}
