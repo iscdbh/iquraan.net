@@ -46,8 +46,15 @@ jobs:
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
         run: |
           pip install -q modal
-          export MODAL_TOKEN_ID="$(echo "$MODAL_TOKEN_ID" | tr -d '[:space:]')"
-          export MODAL_TOKEN_SECRET="$(echo "$MODAL_TOKEN_SECRET" | tr -d '[:space:]')"
+          # accept the tokens however they were pasted (alone, swapped, or the whole "modal token set …" line)
+          ALL="$MODAL_TOKEN_ID $MODAL_TOKEN_SECRET"
+          ID=$(echo "$ALL" | grep -oE 'ak-[A-Za-z0-9]+' | head -1)
+          SEC=$(echo "$ALL" | grep -oE 'as-[A-Za-z0-9]+' | head -1)
+          [ -n "$ID" ] && echo "::add-mask::$ID"
+          [ -n "$SEC" ] && echo "::add-mask::$SEC"
+          if [ -z "$ID" ]; then echo "::error title=Modal::no token ID starting with ak- in the secrets"; exit 1; fi
+          if [ -z "$SEC" ]; then echo "::error title=Modal::no token secret starting with as- in the secrets"; exit 1; fi
+          export MODAL_TOKEN_ID="$ID" MODAL_TOKEN_SECRET="$SEC"
           cd space
           set -o pipefail
           if ! modal deploy modal_app.py 2>&1 | tee deploy.log; then
