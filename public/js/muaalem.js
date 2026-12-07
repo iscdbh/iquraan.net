@@ -151,6 +151,14 @@ export class Muaalem {
     }
     // تثبيت متكرر على آخر ما فُحص: لا جديد
     if (!r && this.last && this.last.v === v && i <= this.last.to && i >= this.last.to - 1) return;
+    // رجوع إلى موضع سابق (القارئ يعيد الآية): ننسى أزمنة القراءة الأولى لهذه الآية والتي قبلها
+    const prevTo = r ? r.to : this.last?.to;
+    if (prevTo !== undefined && i <= prevTo) {
+      const V = this.quran.verses[v];
+      for (let k = this.quran.verses[Math.max(0, v - 1)].first; k <= Math.max(V.last, prevTo); k++) {
+        if (k !== i) { this.times.delete(k); this.lockT.delete(k); }
+      }
+    }
     this.close();
     // أول تثبيت في آية يأتي بعد أن يقرأ القارئ كلمات قبله: نضمها إن عرفنا توقيتها
     // (إلا ما فُحص قبل قليل من الآية نفسها، ما لم يرجع القارئ إليه)
@@ -184,14 +192,20 @@ export class Muaalem {
   // بداية المقطع ونهايته في الصوت، والكلمات التي يغطيها فعلاً
   span(r) {
     const tm = this.times, lk = this.lockT;
-    // بداية الكلمة، أو نهاية التي قبلها
-    const anchor = (k) => tm.get(k)?.s ?? tm.get(k - 1)?.e;
+    // بداية الكلمة، أو نهاية التي قبلها، بشرط أن تكون من هذه القراءة لا من قراءة سابقة للآية
+    const atT = lk.get(r.at) ?? this.nowMs;
+    const earliest = atT - 1700 * (r.at - r.from + 2) - 2000;
+    const fresh = (x) => (x !== undefined && x >= earliest ? x : undefined);
+    const anchor = (k) => fresh(tm.get(k)?.s) ?? fresh(tm.get(k - 1)?.e);
     let from = r.from;
     while (from < r.at && anchor(from) === undefined) from++;   // كلمات قبل أول تثبيت: فقط ما عرفنا توقيته
     let t0 = anchor(from);
-    if (from > r.from && tm.get(from - 1)) t0 = Math.min(t0, tm.get(from - 1).e);
-    if (t0 === undefined) t0 = (lk.get(from - 1) ?? (lk.get(from) ?? this.nowMs) - 2500);
-    let t1 = tm.get(r.to)?.e ?? tm.get(r.to + 1)?.s ?? lk.get(r.to + 1) ?? ((lk.get(r.to) ?? this.nowMs) + 1500);
+    const prevEnd = fresh(tm.get(from - 1)?.e);
+    if (t0 !== undefined && prevEnd !== undefined) t0 = Math.min(t0, prevEnd);
+    if (t0 === undefined) t0 = fresh(lk.get(from - 1)) ?? (lk.get(from) ?? atT) - 2500;
+    const late = lk.get(r.to) ?? atT;  // آخر كلمة: لا يُقبل لها زمن أقدم من تثبيتها بكثير
+    const after = (x) => (x !== undefined && x >= late - 4000 ? x : undefined);
+    let t1 = after(tm.get(r.to)?.e) ?? after(tm.get(r.to + 1)?.s) ?? after(lk.get(r.to + 1)) ?? late + 1500;
     t0 = Math.max(0, t0 - PAD_START, this.nowMs - this.keep / 16);
     t1 = Math.min(t1 + PAD_END, this.nowMs);
     return { from, t0, t1 };

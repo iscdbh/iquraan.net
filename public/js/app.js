@@ -174,7 +174,7 @@ function setWrong(i, on, info) {
     // خطأ داخل الكلمة: نحدد الحرف المكتوب الذي أخطأ فيه القارئ (هو أو حركته) لنلوّنه وحده
     if (inf.slip && inf.li === undefined) inf.li = letterIndex(quran.words[i].text, inf.slip.form, inf.slip.k);
     wrong.add(i); errorInfo.set(i, inf);
-  } else { wrong.delete(i); errorInfo.delete(i); }
+  } else { wrong.delete(i); errorInfo.delete(i); if (popWord === i) hideWordPop(); }
   paintErrorCount();
   const el = document.querySelector(`#page .w[data-i="${i}"]`);
   if (el) paintWrong(el, i);
@@ -308,7 +308,7 @@ let drag = null;
 const W = () => innerWidth;
 $('sheet').addEventListener('pointerdown', (e) => {
   if (e.button > 0 || e.target.closest('button, input, a, .page-head, .page-medal')) return;
-  drag = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, mode: null };
+  drag = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, mode: null, word: e.target.closest('#page .w.wrong') };
 });
 function startDrag(mode) {
   const corner = drag.y > innerHeight / 2 ? 'bottom' : 'top';
@@ -346,7 +346,11 @@ function endDrag(e, cancelled) {
     // ضغطة: يسار الصفحة للتالية، ويمينها للسابقة
     if (cancelled || !e) return;
     const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y), quick = performance.now() - d.t < 450;
-    if (moved < 10 && quick) turnPage(target() + (e.clientX < W() / 2 ? 1 : -1));
+    if (!(moved < 10 && quick)) return;
+    const wasOpen = hideWordPop();
+    if (d.word) { showWordPop(+d.word.dataset.i, d.word); return; } // كلمة خاطئة: نعرض خطأها
+    if (wasOpen) return;                                            // ضغطة لإغلاق النافذة فقط
+    turnPage(target() + (e.clientX < W() / 2 ? 1 : -1));
     return;
   }
   const fast = performance.now() - d.t < 300;
@@ -727,7 +731,16 @@ function choosePosition(e) {
   if (now - lastSeqAt > 8000) momentum = Math.min(momentum, 2); // بعد صمت طويل تضعف الثقة بالمواصلة
   // أول موضع: نقبل الأفضل إذا كان مثبتاً
   if (current < 0) return e.state === 'locked' ? cands[0] : null;
-  const near = cands.find((c) => c.i >= current - NEAR_BACK && c.i <= current + NEAR_AHEAD);
+  // الأغلب أن القارئ إذا أخطأ يرجع إلى أول الآية (هذه أو التي قبلها، أو آية قريبة فيها خطأ) ويعيدها كاملة
+  const cv = quran.words[current].v;
+  const backTo = Math.min(current - NEAR_BACK, quran.verses[Math.max(0, cv - 1)].first);
+  const restart = (c) => {
+    const vv = quran.words[c.i].v, V = quran.verses[vv];
+    if (vv > cv || vv < cv - 3 || c.i > V.first + 2) return false;
+    for (let k = V.first; k <= V.last; k++) if (wrong.has(k)) return true;
+    return false;
+  };
+  const near = cands.find((c) => (c.i >= backTo && c.i <= current + NEAR_AHEAD) || restart(c));
   if (near) {
     pendingFar = null;
     const d = near.i - current;
@@ -760,6 +773,8 @@ function onTilawaEvent(e) {
     }
     const { w, i } = pick;
     muaalem?.lock(i, e.timeMs);
+    // قرأ الكلمة التي كان قد تجاوزها (رجع إليها): يزول الخطأ
+    if (errorInfo.get(i)?.type === 'كلمة متجاوزة') setWrong(i, false);
     if (pron) {
       const g = pron.index(w.word);
       lockLog.push(`${w.word.ayah}:${w.word.word}`); if (lockLog.length > 300) lockLog.shift();
@@ -1162,6 +1177,33 @@ function paintErrorCount() {
   $('errors-btn').classList.toggle('off', !markErrors);
 }
 
+// وصف الخطأ: نوعه، والصواب وما سُمع
+function errorText(info) {
+  return info.type + (info.say ? ' — ' + info.say : info.slip ? ` — الصواب ${phonemesToArabic(info.slip.exp)} وسُمعت ${phonemesToArabic(info.slip.got) + (/[aiuAIU]/.test(info.slip.got) ? '' : 'ْ')}` : (info.heard ? ' — سُمعت: ' + info.heard : ''));
+}
+
+// الضغط على كلمة خاطئة في المصحف: يظهر الخطأ وما هو
+function showWordPop(i, el) {
+  const info = errorInfo.get(i), pop = $('word-pop');
+  if (!info) return;
+  const w = quran.words[i];
+  const pw = pop.querySelector('.pw');
+  pw.textContent = w.text; pw.classList.remove('has-letter');
+  if (info.li >= 0) paintLetter(pw, w.text, info.li);
+  pop.querySelector('.pt').textContent = errorText(info);
+  const note = noteFor(i);
+  pop.querySelector('.pn').textContent = note; pop.querySelector('.pn').hidden = !note;
+  pop.hidden = false;
+  const r = el.getBoundingClientRect(), pr = pop.getBoundingClientRect();
+  const left = Math.max(8, Math.min(innerWidth - pr.width - 8, r.left + r.width / 2 - pr.width / 2));
+  const top = r.top - pr.height - 10 > 60 ? r.top - pr.height - 10 : r.bottom + 10;
+  pop.style.left = left + 'px'; pop.style.top = top + 'px';
+  popWord = i;
+}
+let popWord = -1;
+function hideWordPop() { if (!$('word-pop').hidden) { $('word-pop').hidden = true; popWord = -1; return true; } return false; }
+addEventListener('scroll', hideWordPop, { passive: true });
+
 function renderErrorList() {
   const list = $('errors-list');
   list.innerHTML = '';
@@ -1172,7 +1214,7 @@ function renderErrorList() {
     const li = document.createElement('li');
     li.innerHTML = '<b class="err-word"></b><span class="err-type"></span><span class="err-note"></span><span class="err-where"></span>';
     li.querySelector('.err-word').textContent = w.text;
-    li.querySelector('.err-type').textContent = info.type + (info.say ? ' — ' + info.say : info.slip ? ` — الصواب ${phonemesToArabic(info.slip.exp)} وسُمعت ${phonemesToArabic(info.slip.got) + (/[aiuAIU]/.test(info.slip.got) ? '' : 'ْ')}` : (info.heard ? ' — سُمعت: ' + info.heard : ''));
+    li.querySelector('.err-type').textContent = errorText(info);
     if (info.li >= 0) paintLetter(li.querySelector('.err-word'), w.text, info.li);
     const note = noteFor(i);
     li.querySelector('.err-note').textContent = note;

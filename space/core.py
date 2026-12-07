@@ -224,6 +224,12 @@ def check(wave, s, a, w0=0, w1=None, debug=False, stops=()):
             return None
         return float(probs[f0:f1, cid[c]].max())
 
+    def vowel_change(e):
+        """A short vowel added, dropped or changed (the library may file this under a tajweed rule,
+        e.g. a voweled mim where it must be sakin: كنتمُو)."""
+        miss, extra = diff(e)
+        return any(c in SHORT for c in miss + extra)
+
     def wrong_vowel(e):
         """A short vowel read as another short vowel (ـُ as ـَ): wrong even at a stop."""
         miss, extra = diff(e)
@@ -273,8 +279,8 @@ def check(wave, s, a, w0=0, w1=None, debug=False, stops=()):
         stop_before = wi == 0 or pause_after[wi - 1]
         op = e.speech_error_type
         why = None
-        if e.error_type == 'tajweed':
-            why = 'tajweed'
+        if e.error_type == 'tajweed' and not vowel_change(e):
+            why = 'tajweed'                   # madd length, ghunna, idgham: not marked yet
         elif wi in lost:
             why = 'lost-word'
         elif pause_after[wi] and li >= last and not wrong_vowel(e):
@@ -321,7 +327,7 @@ def check(wave, s, a, w0=0, w1=None, debug=False, stops=()):
         seen.add((site_w, site_l))
         out.append({
             'w': site_w, 'l': site_l,
-            'type': e.error_type, 'op': op,
+            'type': 'tashkeel' if e.error_type == 'tajweed' else e.error_type, 'op': op,
             'exp': e.expected_ph, 'got': e.preditected_ph,
             'et': e.expected_tashkeel, 'pt': e.predicted_tashkeel,
             'word': words[k_lib],
