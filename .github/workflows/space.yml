@@ -84,6 +84,7 @@ jobs:
         env:
           URL: ${{ steps.up.outputs.url }}
         run: |
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null; }
           for k in 067001 067008; do
             curl -sfL --max-time 60 -o $k.mp3 "https://everyayah.com/data/Husary_128kbps/$k.mp3" || { echo "::warning::could not download $k"; continue; }
             ffmpeg -v quiet -y -i $k.mp3 -ac 1 -ar 16000 -f s16le -acodec pcm_s16le $k.raw
