@@ -78,6 +78,22 @@ jobs:
           done
           echo "::warning title=Checker::not ready after 5 minutes (it may still be starting)"
 
+      - name: Smoke test (Husary, Al-Mulk 1 and 8 — should come back with no marks)
+        if: steps.tok.outputs.skip != '1'
+        continue-on-error: true
+        env:
+          URL: ${{ steps.up.outputs.url }}
+        run: |
+          for k in 067001 067008; do
+            curl -sfL --max-time 60 -o $k.mp3 "https://everyayah.com/data/Husary_128kbps/$k.mp3" || { echo "::warning::could not download $k"; continue; }
+            ffmpeg -v quiet -y -i $k.mp3 -ac 1 -ar 16000 -f s16le -acodec pcm_s16le $k.raw
+            s=$((10#${k:0:3})); a=$((10#${k:3:3}))
+            start=$(date +%s)
+            R=$(curl -s --max-time 180 -X POST -H 'Content-Type: application/octet-stream' -H 'Origin: https://iquraan.net' \
+                --data-binary @$k.raw "$URL/check?s=$s&a=$a&fmt=pcm16")
+            echo "::notice title=Check $s:$a ($(( $(date +%s) - start ))s)::$(echo "$R" | head -c 400)"
+          done
+
       - name: Point the site at the checker
         if: steps.tok.outputs.skip != '1'
         env:
