@@ -1,5 +1,5 @@
 import { Quran } from './quran.js';
-import { renderMushafPage, markCurrent, ar, connectRoom } from './mushaf.js';
+import { renderMushafPage, markCurrent, ar, connectRoom, paintLetter } from './mushaf.js';
 import qrcode from './vendor/qrcode.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -18,14 +18,21 @@ function drawPairing() {
   $('qr').innerHTML = qr.createSvgTag({ cellSize: 6, margin: 0, scalable: true });
 }
 
-const wrongSet = new Set();
+const wrongSet = new Map(); // موضع الكلمة ← رقم الحرف المخطئ (-1 للكلمة كلها)
+function paintTvWord(i) {
+  const el = document.querySelector(`#tv-mushaf .w[data-i="${i}"]`);
+  if (!el) return;
+  if (el.classList.contains('has-letter')) { el.textContent = quran.words[i].text; el.classList.remove('has-letter'); }
+  el.classList.toggle('wrong', wrongSet.has(i));
+  const li = wrongSet.get(i);
+  if (li !== undefined && li >= 0) paintLetter(el, quran.words[i].text, li);
+}
 let openingTimer = 0;
 // الكلمات الخاطئة تظهر بالأحمر، والاستعاذة والبسملة تظهر عنواناً لثوانٍ
 function extraMessage(m) {
   if (m.t === 'wrong') {
-    if (m.on) wrongSet.add(m.i); else wrongSet.delete(m.i);
-    const el = document.querySelector(`#tv-mushaf .w[data-i="${m.i}"]`);
-    if (el) el.classList.toggle('wrong', !!m.on);
+    if (m.on) wrongSet.set(m.i, m.li ?? -1); else wrongSet.delete(m.i);
+    paintTvWord(m.i);
     return true;
   }
   if (m.t === 'opening') {
@@ -38,7 +45,7 @@ function extraMessage(m) {
     return true;
   }
   if (m.t === 'hello' && Array.isArray(m.w)) {
-    wrongSet.clear(); m.w.forEach((i) => wrongSet.add(i));
+    wrongSet.clear(); m.w.forEach((x) => (Array.isArray(x) ? wrongSet.set(x[0], x[1]) : wrongSet.set(x, -1)));
     shown = 0; // نعيد رسم الصفحة بالأخطاء الحالية
   }
   return false;
@@ -47,7 +54,8 @@ function extraMessage(m) {
 function showPage(p) {
   if (p < 1 || p > 604) return;
   shown = p;
-  const first = renderMushafPage($('tv-mushaf'), quran, p, wrongSet);
+  const first = renderMushafPage($('tv-mushaf'), quran, p, new Set(wrongSet.keys()));
+  for (const i of wrongSet.keys()) paintTvWord(i);
   $('tv-surah').textContent = 'سورة ' + quran.surahName(first.s);
   $('tv-juz').textContent = 'الجزء ' + ar(first.juz);
   $('tv-page').textContent = 'صفحة ' + ar(p);

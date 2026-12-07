@@ -187,3 +187,49 @@ export function connectRoom(code, role, onMessage, onState, extra = '') {
     close() { closed = true; clearTimeout(timer); try { ws.close(); } catch { /* */ } },
   };
 }
+
+/* ===== تلوين الحرف الخاطئ داخل الكلمة ===== */
+const MARK = /[ؐ-ًؚ-ٰٟۖ-ࣰۭ-ࣿ]/;
+// الكلمة المكتوبة مقسّمة إلى حروف، كل حرف مع علاماته (حركاته وشدته)
+export function graphemes(text) {
+  const out = [];
+  for (const ch of text) { if ((MARK.test(ch) || ch === '‍') && out.length) out[out.length - 1] += ch; else out.push(ch); }
+  return out;
+}
+const norm = (c) => ({ 'أ': 'ء', 'إ': 'ء', 'آ': 'ء', 'ٱ': 'ء', 'ؤ': 'ء', 'ئ': 'ء', 'ء': 'ء', 'ة': 'ت', 'ى': 'ا' }[c] || c);
+// رقم الحرف المكتوب المقابل للحرف الصامت رقم k في النطق (phon بترميز المحرك)
+export function letterIndex(text, phon, k) {
+  const g = graphemes(text), base = g.map((x) => norm([...x][0]));
+  const cons = [...phon].filter((c) => !'aiuAIU~'.includes(c)).map((c) => (c === 'ں' ? 'ن' : norm(c)));
+  const n = base.length, m = cons.length;
+  // محاذاة: تخطي حرف مكتوب صامت (همزة وصل، لام شمسية، ألف مد…) رخيص، وتخطي صوت بلا حرف (نون التنوين) أغلى
+  const D = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(Infinity)), B = Array.from({ length: n + 1 }, () => new Array(m + 1));
+  D[0][0] = 0;
+  for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) {
+    const v = D[i][j]; if (v === Infinity) continue;
+    if (i < n && j < m) { const c = v + (base[i] === cons[j] ? 0 : 1.6); if (c < D[i + 1][j + 1]) { D[i + 1][j + 1] = c; B[i + 1][j + 1] = 'm'; } }
+    if (i < n && v + 0.6 < D[i + 1][j]) { D[i + 1][j] = v + 0.6; B[i + 1][j] = 'w'; }
+    if (j < m && v + 0.9 < D[i][j + 1]) { D[i][j + 1] = v + 0.9; B[i][j + 1] = 'p'; }
+  }
+  const map = new Array(m).fill(-1);
+  let i = n, j = m;
+  while (i > 0 || j > 0) { const b = B[i][j]; if (b === 'm') { map[j - 1] = i - 1; i--; j--; } else if (b === 'w') i--; else j--; }
+  let idx = map[Math.min(k, m - 1)];
+  if (idx < 0) { for (let x = k; x >= 0 && idx < 0; x--) idx = map[x]; }
+  return idx;
+}
+// يعيد بناء الكلمة مع إبراز حرف واحد بالأحمر (مع وصلات ZWJ حتى لا ينقطع اتصال الحروف)
+export function paintLetter(el, text, idx) {
+  const g = graphemes(text);
+  if (idx < 0 || idx >= g.length) { el.textContent = text; return; }
+  const ZWJ = '‍';
+  el.textContent = '';
+  const before = g.slice(0, idx).join(''), mid = g[idx], after = g.slice(idx + 1).join('');
+  if (before) el.append(before + ZWJ);
+  const b = document.createElement('span');
+  b.className = 'bad';
+  b.textContent = (before ? ZWJ : '') + mid + (after ? ZWJ : '');
+  el.append(b);
+  if (after) el.append(ZWJ + after);
+  el.classList.add('has-letter');
+}

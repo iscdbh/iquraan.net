@@ -52,6 +52,40 @@ function vowelSwap(heard, forms) {
   return false;
 }
 
+// أين الخطأ داخل الكلمة؟ نحاذي ما سُمع مع أقرب صيغة صحيحة حرفاً حرفاً، ونرجع رقم الحرف (الصامت) الذي تغيّر هو أو حركته
+const VOWELS = new Set(['a', 'i', 'u', 'A', 'I', 'U', '~']);
+export function locateSlip(heard, forms) {
+  let form = forms[0], bd = Infinity;
+  for (const f of forms) { const d = lev(heard, f); if (d < bd) { bd = d; form = f; } }
+  const h = [...heard], e = [...form], m = h.length, n = e.length;
+  const D = Array.from({ length: m + 1 }, (_, i) => { const r = new Array(n + 1).fill(0); r[0] = i; return r; });
+  for (let j = 0; j <= n; j++) D[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) D[i][j] = Math.min(D[i - 1][j] + 1, D[i][j - 1] + 1, D[i - 1][j - 1] + (h[i - 1] === e[j - 1] ? 0 : 1));
+  // نرجع من النهاية ونحفظ أول تعديل من جهة البداية
+  let i = m, j = n, first = null;
+  const at = new Array(n + 1).fill(-1); // موضع كل حرف من الصيغة الصحيحة فيما سُمع
+  while (i > 0 || j > 0) {
+    if (i > 0 && j > 0 && D[i][j] === D[i - 1][j - 1] + (h[i - 1] === e[j - 1] ? 0 : 1)) {
+      at[j - 1] = i - 1;
+      if (h[i - 1] !== e[j - 1]) first = { e: j - 1, op: 'sub' };
+      i--; j--;
+    } else if (j > 0 && D[i][j] === D[i][j - 1] + 1) { first = { e: j - 1, op: 'del' }; j--; }
+    else { first = { e: j, op: 'ins' }; i--; }
+  }
+  if (!first) return null;
+  // الحرف الصامت صاحب الخطأ: نفسه إن تغيّر، أو الذي قبل الحركة المتغيرة
+  let c = first.e;
+  if (first.op === 'ins' || c >= n || VOWELS.has(e[c])) { c = Math.min(first.e, n) - (first.op === 'ins' ? 1 : 0); while (c > 0 && VOWELS.has(e[c])) c--; if (first.op !== 'ins' && first.e < n && !VOWELS.has(e[first.e])) c = first.e; }
+  c = Math.max(0, Math.min(c, n - 1));
+  while (c > 0 && VOWELS.has(e[c])) c--;
+  let k = -1; for (let x = 0; x <= c; x++) if (!VOWELS.has(e[x])) k++;
+  // المقطع الصحيح (الحرف وحركته) وما سُمع مكانه
+  let end = c + 1; while (end < n && VOWELS.has(e[end])) end++;
+  const hs = at[c] >= 0 ? at[c] : Math.max(0, at.slice(0, c).filter((x) => x >= 0).pop() ?? 0);
+  let he = end < n && at[end] >= 0 ? at[end] : hs + 1; while (he < m && VOWELS.has(h[he])) he++;
+  return { form, k: Math.max(0, k), exp: e.slice(c, end).join(''), got: h.slice(hs, Math.max(hs + 1, he)).join('') };
+}
+
 export class PronChecker {
   constructor(ref) {
     this.words = []; // {s, a, w, forms:[...], first, last}
@@ -152,7 +186,7 @@ export class PronChecker {
   mark(g, heard, W, kind) {
     if (this.flagged.has(g)) return null;
     this.flagged.set(g, heard);
-    return { flag: true, g, heard, kind, expected: W.conn, ref: { surah: W.s, ayah: W.a, word: W.w } };
+    return { flag: true, g, heard, kind, expected: W.conn, slip: locateSlip(heard, W.forms), ref: { surah: W.s, ayah: W.a, word: W.w } };
   }
 }
 

@@ -1,5 +1,5 @@
 import { Quran, tokenize, stripOpenings } from './quran.js';
-import { renderMushafPage, markCurrent, ar, connectRoom, Curl, curlReduced, zoomOn } from './mushaf.js';
+import { renderMushafPage, markCurrent, ar, connectRoom, Curl, curlReduced, zoomOn, letterIndex, paintLetter } from './mushaf.js';
 import { CAST_APP_ID, CAST_NS } from './config.js';
 import { PronChecker, WordAssembler } from './pron-check.js';
 
@@ -100,6 +100,7 @@ function renderPage(p) {
   shownPage = p;
   try { localStorage.setItem(PAGE_KEY, p); } catch { /* */ }
   renderMushafPage($('page'), quran, p, markErrors ? wrong : null);
+  for (const i of wrong) { const el = document.querySelector(`#page .w[data-i="${i}"]`); if (el) paintWrong(el, i); }
   $('sheet').classList.toggle('even', p % 2 === 0);
   $('sheet').classList.toggle('odd', p % 2 === 1);
   if (document.activeElement !== $('page-no')) $('page-no').value = ar(p);
@@ -164,12 +165,24 @@ function highlight() {
 
 const errorInfo = new Map(); // موضع الكلمة ← نوع الخطأ وما سُمع
 function setWrong(i, on, info) {
-  if (on) { wrong.add(i); errorInfo.set(i, { type: 'كلمة متجاوزة', ...(errorInfo.get(i) || {}), ...(info || {}), t: Date.now() }); }
-  else { wrong.delete(i); errorInfo.delete(i); }
+  if (on) {
+    const inf = { type: 'كلمة متجاوزة', ...(errorInfo.get(i) || {}), ...(info || {}), t: Date.now() };
+    // خطأ داخل الكلمة: نحدد الحرف المكتوب الذي أخطأ فيه القارئ (هو أو حركته) لنلوّنه وحده
+    if (inf.slip && inf.li === undefined) inf.li = letterIndex(quran.words[i].text, inf.slip.form, inf.slip.k);
+    wrong.add(i); errorInfo.set(i, inf);
+  } else { wrong.delete(i); errorInfo.delete(i); }
   paintErrorCount();
   const el = document.querySelector(`#page .w[data-i="${i}"]`);
-  if (el) el.classList.toggle('wrong', on && markErrors);
-  display({ t: 'wrong', i, on: on && markErrors });
+  if (el) paintWrong(el, i);
+  const li = on ? errorInfo.get(i)?.li : undefined;
+  display({ t: 'wrong', i, on: on && markErrors, li: li ?? -1 });
+}
+// الكلمة الخاطئة: الحرف المخطئ وحده بالأحمر إن عرفناه، وإلا الكلمة كلها
+function paintWrong(el, i) {
+  const on = wrong.has(i) && markErrors, li = errorInfo.get(i)?.li ?? -1;
+  if (el.classList.contains('has-letter')) { el.textContent = quran.words[i].text; el.classList.remove('has-letter'); }
+  el.classList.toggle('wrong', on);
+  if (on && li >= 0) paintLetter(el, quran.words[i].text, li);
 }
 
 // بعد أن يتجاوز القارئ الكلمة بثلاث كلمات، إن لم نسمعها صحيحة تتحول للأحمر
@@ -759,7 +772,7 @@ function onTilawaEvent(e) {
         const W = pron.words[r.g];
         const di = quran.wordAt({ surah: W.s, ayah: W.a, word: W.w });
         if (di < 0) continue;
-        if (r.flag) setWrong(di, true, { type: r.kind === 'watch' ? 'خطأ في الحركة (خطأ شائع)' : r.kind === 'vowel' ? 'خطأ في الحركة' : 'خطأ في النطق', heard: phonemesToArabic(r.heard) });
+        if (r.flag) setWrong(di, true, { type: r.kind === 'watch' ? 'خطأ في الحركة (خطأ شائع)' : r.kind === 'vowel' ? 'خطأ في الحركة' : 'خطأ في النطق', heard: phonemesToArabic(r.heard), slip: r.slip });
         else if (r.cleared) setWrong(di, false);
       }
     }
@@ -1051,7 +1064,8 @@ function renderErrorList() {
     const li = document.createElement('li');
     li.innerHTML = '<b class="err-word"></b><span class="err-type"></span><span class="err-note"></span><span class="err-where"></span>';
     li.querySelector('.err-word').textContent = w.text;
-    li.querySelector('.err-type').textContent = info.type + (info.heard ? ' — سُمعت: ' + info.heard : '');
+    li.querySelector('.err-type').textContent = info.type + (info.slip ? ` — الصواب ${phonemesToArabic(info.slip.exp)} وسُمعت ${phonemesToArabic(info.slip.got) + (/[aiuAIU]/.test(info.slip.got) ? '' : 'ْ')}` : (info.heard ? ' — سُمعت: ' + info.heard : ''));
+    if (info.li >= 0) paintLetter(li.querySelector('.err-word'), w.text, info.li);
     const note = noteFor(i);
     li.querySelector('.err-note').textContent = note;
     li.querySelector('.err-note').hidden = !note;
@@ -1074,7 +1088,7 @@ $('errors-btn').addEventListener('click', () => {
 $('errors-color').addEventListener('change', () => {
   markErrors = $('errors-color').checked;
   try { localStorage.setItem('iquraan.errors', markErrors ? 'on' : 'off'); } catch { /* */ }
-  for (const i of wrong) { const el = document.querySelector(`.w[data-i="${i}"]`); if (el) el.classList.toggle('wrong', markErrors); }
+  for (const i of wrong) { const el = document.querySelector(`#page .w[data-i="${i}"]`); if (el) paintWrong(el, i); }
   paintErrorCount();
   display(stateMsg());
 });
@@ -1091,7 +1105,7 @@ function paintTvBtn(state) {
   b.classList.toggle('on', !!tv && state === 'open');
   b.querySelector('span').textContent = tv ? ar(tvCode) : 'الشاشة';
 }
-function stateMsg() { return { t: 'hello', majlis: getProfile()?.majlis || '', p: shownPage, i: current, w: markErrors ? [...wrong] : [] }; }
+function stateMsg() { return { t: 'hello', majlis: getProfile()?.majlis || '', p: shownPage, i: current, w: markErrors ? [...wrong].map((i) => [i, errorInfo.get(i)?.li ?? -1]) : [] }; }
 function sendState() { tv?.send(stateMsg()); }
 
 // كل ما يُعرض على التلفاز: شاشة برمز، أو كروم كاست

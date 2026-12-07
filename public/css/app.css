@@ -344,3 +344,9 @@ body.wide.present .mushaf-page { padding: 0 3%; }
 body.wide.present .sheet { padding-bottom: 10px; }
 /* أرقام الآيات الثلاثية داخل الزخرفة */
 .ayah-no.n3 { font-size: .41em; width: 2.46em; height: 2.46em; vertical-align: -.42em; letter-spacing: -.03em; }
+
+/* الحرف المخطئ وحده بالأحمر، والكلمة بخلفية خفيفة */
+.w.wrong.has-letter { color: inherit; background: rgba(192, 57, 43, .09); border-radius: 6px; }
+.w .bad, .err-word .bad { color: var(--red); }
+
+.err-word.has-letter { color: var(--ink); }
