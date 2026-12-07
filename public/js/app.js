@@ -188,12 +188,30 @@ function paintWrong(el, i) {
   if (on && li >= 0) paintLetter(el, quran.words[i].text, li);
 }
 
+// كلمة قصيرة آخرها نون ساكنة أو تنوين أو ميم ساكنة، وبعدها حرف إدغام: تُقرأ مدغمة فيما بعدها
+// (مِن رَّبِّهِمْ ← مِرَّبِّهِم، بغير غنة في اللام والراء؛ وبغنة في ي ن م و؛ ولَهُم مَّا ← لَهُمَّا).
+// القراءة بالإدغام هي الصحيحة، فلا نعدّها كلمة متجاوزة ولا ناقصة. (ولا نحاسب على إظهار النون: لا نفحص التجويد)
+const VOWEL = /[\u064E-\u0650]/, TANWEEN = /[\u064B-\u064D\u08F0-\u08F2]/;
+function absorbable(i) {
+  const w = quran.words[i], n = quran.words[i + 1];
+  if (!w || !n || n.v !== w.v) return false;
+  const t = w.text.normalize('NFC'), letters = [...t].filter((c) => /\p{Lo}/u.test(c));
+  if (!letters.length || letters.length > 3) return false;
+  const lastAt = t.lastIndexOf(letters[letters.length - 1]);
+  const marks = t.slice(lastAt + 1), last = letters[letters.length - 1];
+  const next = [...n.text.normalize('NFC')].find((c) => /\p{Lo}/u.test(c));
+  // (التنوين لا يُخفي الكلمة: «خَيْرٌ لَّكُمْ» تُسمع كلها، فلا حاجة لاستثنائها)
+  if (last === 'ن' && !VOWEL.test(marks) && !TANWEEN.test(marks)) return /[يىنمولر]/.test(next);
+  if (last === 'م' && !VOWEL.test(marks) && !TANWEEN.test(marks)) return next === 'م';
+  return false;
+}
+
 // بعد أن يتجاوز القارئ الكلمة بثلاث كلمات، إن لم نسمعها صحيحة تتحول للأحمر
 function checkSkipped(upTo) {
   for (let i = checkedUpTo + 1; i <= upTo; i++) {
     const v = quran.verses[quran.words[i].v];
     if (v.s === 1 && v.a === 1) continue; // البسملة في الفاتحة: لا نحاسب عليها
-    if (!confirmed.has(i)) setWrong(i, true);
+    if (!confirmed.has(i) && !absorbable(i)) setWrong(i, true);
   }
   if (upTo > checkedUpTo) checkedUpTo = upTo;
 }
@@ -787,7 +805,7 @@ function onTilawaEvent(e) {
             for (const k of pendingSkip.words) {
               const W = pron.words[k];
               const di = quran.wordAt({ surah: W.s, ayah: W.a, word: W.w });
-              if (di >= 0) setWrong(di, true, { type: 'كلمة متجاوزة' });
+              if (di >= 0 && !absorbable(di)) setWrong(di, true, { type: 'كلمة متجاوزة' });
             }
             pendingSkip = null;
           }
@@ -988,6 +1006,7 @@ function commitChecker(id) {
   checkerQueue.delete(id);
   const i = quran.wordAt(q.loc);
   if (i < 0) return;
+  if ((q.cls === 'omitted_word' || q.cls === 'wrong_word') && absorbable(i)) return; // أُدغمت فيما بعدها
   shownErrors.set(id, i);
   setWrong(i, true, { type: CHECKER_LABEL[q.cls] || 'خطأ' });
 }
