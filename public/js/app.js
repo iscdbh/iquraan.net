@@ -1,7 +1,8 @@
 import { Quran, tokenize, stripOpenings } from './quran.js';
 import { renderMushafPage, markCurrent, ar, connectRoom, Curl, curlReduced, zoomOn, letterIndex, paintLetter } from './mushaf.js';
-import { CAST_APP_ID, CAST_NS } from './config.js';
+import { CAST_APP_ID, CAST_NS, CHECK_URL } from './config.js';
 import { PronChecker, WordAssembler } from './pron-check.js';
+import { Muaalem, letterToGrapheme, phonText } from './muaalem.js';
 
 const $ = (id) => document.getElementById(id);
 const PROFILE_KEY = 'iquraan.profile';
@@ -619,7 +620,11 @@ function noteFor(i) {
   return '';
 }
 fetch('/data/profile.json').then((r) => r.json()).then((p) => { wordProfile = p; if (pron) pron.setProfile(p); }).catch(() => {});
-const newPron = () => { const p = new PronChecker(pronRef); p.setWatch(watchList); p.setProfile(wordProfile); return p; };
+const newPron = () => {
+  const p = new PronChecker(pronRef); p.setWatch(watchList); p.setProfile(wordProfile);
+  p.onTime = (g, s, e) => { const W = p.words[g]; const di = quran.wordAt({ surah: W.s, ayah: W.a, word: W.w }); if (di >= 0) muaalem?.wordTime(di, s, e); };
+  return p;
+};
 let pronRef = null, pron = null, asm = null, evTimer = 0, evSeen = 0, lastLock = -1, lockStreak = 0, pendingSkip = null;
 let momentum = 0, lastSeqAt = 0, pendingFar = null;
 const lockLog = (window.__iqLocks = []);
@@ -681,9 +686,15 @@ async function startTilawa(prepared) {
     if (!tSession || !pron) return;
     let ev; try { ev = tSession.evidence(); } catch { return; }
     for (; evSeen < ev.length; evSeen++) {
-      asm.push(ev[evSeen].phonemes, (text, conf, start, end) => { noteOpening(text); pron.hear(text, conf, end * 40); });
+      asm.push(ev[evSeen].phonemes, (text, conf, start, end) => { noteOpening(text); pron.hear(text, conf, end * 40, start * 40); });
     }
   }, 600);
+  // نفس الصوت الذي يسمعه المتتبع (١٦ كيلوهرتز) نحتفظ به لإرسال كل آية للفحص الحرفي
+  if (muaalem?.enabled) {
+    const push = tSession.pushAudio.bind(tSession);
+    tSession.pushAudio = (samples, rate) => { muaalem.audio(samples); return push(samples, rate); };
+    muaalem.wake();
+  }
   try {
     tMic = await tilawa.listen(tSession, { prepared });
   } catch (err) {
@@ -742,6 +753,7 @@ function onTilawaEvent(e) {
       return;
     }
     const { w, i } = pick;
+    muaalem?.lock(i);
     if (pron) {
       const g = pron.index(w.word);
       lockLog.push(`${w.word.ayah}:${w.word.word}`); if (lockLog.length > 300) lockLog.shift();
@@ -772,7 +784,7 @@ function onTilawaEvent(e) {
         const W = pron.words[r.g];
         const di = quran.wordAt({ surah: W.s, ayah: W.a, word: W.w });
         if (di < 0) continue;
-        if (r.flag) setWrong(di, true, { type: r.kind === 'watch' ? 'خطأ في الحركة (خطأ شائع)' : r.kind === 'vowel' ? 'خطأ في الحركة' : 'خطأ في النطق', heard: phonemesToArabic(r.heard), slip: r.slip });
+        if (r.flag) setWrong(di, true, { src: 'pron', type: r.kind === 'watch' ? 'خطأ في الحركة (خطأ شائع)' : r.kind === 'vowel' ? 'خطأ في الحركة' : 'خطأ في النطق', heard: phonemesToArabic(r.heard), slip: r.slip });
         else if (r.cleared) setWrong(di, false);
       }
     }
@@ -823,6 +835,38 @@ function showOpening(name) {
   openingTimer = setTimeout(() => el.classList.remove('show'), 3200);
   if (current < 0 || /^نبحث/.test($('status').textContent)) status(name + '… تابع القراءة وسيفتح المصحف على موضعها');
   display({ t: 'opening', name, majlis: getProfile()?.majlis || '' });
+}
+
+/* ===== الفحص الحرفي: «المعلم القرآني» يسمع الحركات والحروف، ويعيد الحرف الخطأ في كل آية ===== */
+let muaalem = null;
+function startMuaalem() {
+  let url = CHECK_URL;
+  try {
+    const q = new URLSearchParams(location.search).get('check');
+    if (q !== null) localStorage.setItem('iquraan.check', q);
+    url = localStorage.getItem('iquraan.check') || url;
+  } catch { /* */ }
+  if (url === 'off') url = '';
+  muaalem = new Muaalem({ url, quran, onResult: onMuaalem, log: (...a) => { if (devMode) console.log('[المعلم]', ...a); } });
+  window.__iqMuaalem = muaalem;
+  muaalem.wake();
+}
+const M_TYPE = { tashkeel: 'خطأ في الحركة', replace: 'خطأ في الحرف', delete: 'حرف ناقص', insert: 'زيادة في النطق' };
+function onMuaalem({ from, to, errors }) {
+  const first = new Map();
+  for (const e of errors) if (!first.has(e.i)) first.set(e.i, e);
+  for (let i = from; i <= to; i++) {
+    const inf = errorInfo.get(i), e = first.get(i);
+    if (e) {
+      if (inf && !inf.src) continue; // علامة من المتتبع (كلمة متجاوزة أو خاطئة) تبقى كما هي
+      const li = letterToGrapheme(quran.words[i].text, e.l);
+      const say = e.type === 'tashkeel' || e.op === 'replace' ? `الصواب ${phonText(e.exp)} وسُمعت ${phonText(e.got)}`
+        : e.op === 'delete' ? `لم يُنطق ${phonText(e.exp)}` : `زيد ${phonText(e.got)}`;
+      setWrong(i, true, { src: 'm', type: M_TYPE[e.type === 'tashkeel' ? 'tashkeel' : e.op], say, li, slip: null, heard: null });
+    } else if (inf && (inf.src === 'm' || inf.src === 'pron')) {
+      setWrong(i, false); // أعاد القارئ الآية صحيحة، أو سمعها المعلم صحيحة
+    }
+  }
 }
 
 const CHECKER_LABEL = { wrong_word: 'كلمة خاطئة', omitted_word: 'كلمة ناقصة', added_word: 'زيادة كلمة', skipped_passage: 'مقطع متجاوز' };
@@ -937,6 +981,7 @@ async function startListening() {
 
 function stopListening() {
   listening = false;
+  muaalem?.stop();
   clearInterval(evTimer);
   if (tMic) {
     const m = tMic, sess = tSession; tMic = null; tSession = null;
@@ -1064,7 +1109,7 @@ function renderErrorList() {
     const li = document.createElement('li');
     li.innerHTML = '<b class="err-word"></b><span class="err-type"></span><span class="err-note"></span><span class="err-where"></span>';
     li.querySelector('.err-word').textContent = w.text;
-    li.querySelector('.err-type').textContent = info.type + (info.slip ? ` — الصواب ${phonemesToArabic(info.slip.exp)} وسُمعت ${phonemesToArabic(info.slip.got) + (/[aiuAIU]/.test(info.slip.got) ? '' : 'ْ')}` : (info.heard ? ' — سُمعت: ' + info.heard : ''));
+    li.querySelector('.err-type').textContent = info.type + (info.say ? ' — ' + info.say : info.slip ? ` — الصواب ${phonemesToArabic(info.slip.exp)} وسُمعت ${phonemesToArabic(info.slip.got) + (/[aiuAIU]/.test(info.slip.got) ? '' : 'ْ')}` : (info.heard ? ' — سُمعت: ' + info.heard : ''));
     if (info.li >= 0) paintLetter(li.querySelector('.err-word'), w.text, info.li);
     const note = noteFor(i);
     li.querySelector('.err-note').textContent = note;
@@ -1192,6 +1237,7 @@ $('tv-connect').addEventListener('click', (e) => {
 (async function init() {
   try {
     quran = await Quran.load();
+    startMuaalem();
   } catch {
     document.querySelector('#screen-loading p').textContent = 'تعذر تحميل المصحف. حدّث الصفحة.';
     return;

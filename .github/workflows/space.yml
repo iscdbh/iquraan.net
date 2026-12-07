@@ -1,0 +1,74 @@
+# Deploys space/ (the letter-level recitation checker) to a free Hugging Face Space,
+# then points the site at it (public/js/config.js → CHECK_URL).
+# Needs one repository secret: HF_TOKEN (a Hugging Face token with write access).
+name: Recitation checker (Hugging Face)
+
+on:
+  push:
+    branches: [main]
+    paths: ['space/**', '.github/workflows/space.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hf-space
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Token present?
+        id: tok
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "HF_TOKEN is not set yet; nothing to deploy." >> "$GITHUB_STEP_SUMMARY"
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.tok.outputs.skip != '1'
+        with:
+          python-version: '3.12'
+
+      - name: Upload space/ to the Space
+        id: up
+        if: steps.tok.outputs.skip != '1'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          pip install -q "huggingface_hub>=0.30"
+          python - <<'PY'
+          import os, re
+          from huggingface_hub import HfApi
+          api = HfApi(token=os.environ['HF_TOKEN'])
+          user = api.whoami()['name']
+          repo = f'{user}/iquraan-muaalem'
+          api.create_repo(repo, repo_type='space', space_sdk='docker', exist_ok=True)
+          api.upload_folder(folder_path='space', repo_id=repo, repo_type='space',
+                            commit_message=f"Deploy {os.environ.get('GITHUB_SHA', '')[:7]} from GitHub",
+                            ignore_patterns=['__pycache__/*', '*.pyc'])
+          url = 'https://' + re.sub(r'[^a-z0-9-]', '-', repo.replace('/', '-').lower()) + '.hf.space'
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write(f'url={url}\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+              f.write(f'Space: https://huggingface.co/spaces/{repo}\n\nChecker: {url}\n')
+          PY
+
+      - name: Point the site at the Space
+        if: steps.tok.outputs.skip != '1'
+        env:
+          URL: ${{ steps.up.outputs.url }}
+        run: |
+          grep -q "export const CHECK_URL = '$URL';" public/js/config.js && exit 0
+          sed -i "s#^export const CHECK_URL = '.*';#export const CHECK_URL = '$URL';#" public/js/config.js
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Point the site at the recitation checker ($URL)"
+          for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && break; sleep 5; done

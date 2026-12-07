@@ -1,0 +1,8 @@
+quran-muaalem==0.4.0
+quran-transcript==0.7.1
+transformers==5.26.0
+huggingface_hub==2.6.0
+numpy==2.5.5
+Levenshtein==0.27.6
+fastapi==0.165.2
+uvicorn==0.55.0

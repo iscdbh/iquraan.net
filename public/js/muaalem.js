@@ -1,0 +1,179 @@
+// «المعلم القرآني» على الخادم: نرسل صوت كل آية يكملها القارئ، فيعيد الحروف التي أخطأ فيها (حركة أو حرف)
+// الصوت نفسه الذي يسمعه المتتبع (١٦ كيلوهرتز)، فتوقيت الكلمات من المتتبع ينطبق عليه تماماً
+import { graphemes } from './mushaf.js';
+
+const RATE = 16000;
+const KEEP = 150 * RATE;        // نحتفظ بآخر دقيقتين ونصف من الصوت
+const MAX_RUN = 24000;          // أطول مقطع نرسله (مللي ثانية): الآية الطويلة تُقسم
+const PAD_START = 300, PAD_END = 450;
+
+// ترميز µ-law (٨ بت): نصف حجم الصوت دون أن يتأثر السماع
+function mulaw(f) {
+  const out = new Uint8Array(f.length);
+  for (let i = 0; i < f.length; i++) {
+    let x = Math.round(Math.max(-1, Math.min(1, f[i])) * 32767);
+    const sign = x < 0 ? 0x80 : 0;
+    if (x < 0) x = -x;
+    x = Math.min(x, 32635) + 0x84;
+    let exp = 7;
+    for (let m = 0x4000; (x & m) === 0 && exp > 0; m >>= 1) exp--;
+    out[i] = ~(sign | (exp << 4) | ((x >> (exp + 3)) & 0x0f)) & 0xff;
+  }
+  return out;
+}
+
+class Ring {
+  constructor(n) { this.buf = new Float32Array(n); this.total = 0; }
+  push(x) {
+    const n = this.buf.length;
+    if (x.length >= n) { this.buf.set(x.subarray(x.length - n)); this.total += x.length; return; }
+    const at = this.total % n, first = Math.min(x.length, n - at);
+    this.buf.set(x.subarray(0, first), at);
+    if (first < x.length) this.buf.set(x.subarray(first), 0);
+    this.total += x.length;
+  }
+  slice(a, b) {
+    const n = this.buf.length;
+    a = Math.max(0, Math.floor(a), this.total - n); b = Math.min(Math.floor(b), this.total);
+    const out = new Float32Array(Math.max(0, b - a));
+    for (let k = 0; k < out.length; k++) out[k] = this.buf[(a + k) % n];
+    return out;
+  }
+}
+
+// رقم الحرف (بين الحروف فقط) ← رقم المقطع المكتوب في الكلمة كما يعرضها الموقع
+export function letterToGrapheme(text, l) {
+  const g = graphemes(text);
+  let k = -1;
+  for (let x = 0; x < g.length; x++) if (/\p{Lo}/u.test([...g[x]][0]) && ++k === l) return x;
+  return -1;
+}
+
+// صيغة مقروءة لما يرسله الخادم (حروف المعلم القرآني الصوتية)
+export function phonText(p) {
+  let t = (p || '').replace(/[ڇۜ۾ؙ۪ٲ]/g, '').replace(/ۦ+/g, 'ي').replace(/ۥ+/g, 'و').replace(/ں+/g, 'ن').replace(/ا{2,}/g, 'ا');
+  t = t.replace(/(\p{Lo})\1/gu, '$1ّ');          // حرف مكرر = شدة
+  if (t && !/[ًٌٍَُِْ]/.test(t) && !/[اوي]$/.test(t)) t += 'ْ';
+  return t;
+}
+
+export class Muaalem {
+  constructor({ url, quran, onResult, log }) {
+    this.url = (url || '').replace(/\/$/, '');
+    this.quran = quran;
+    this.onResult = onResult;
+    this.log = log || (() => {});
+    this.ring = new Ring(KEEP);
+    this.times = new Map();   // رقم الكلمة ← {s, e} من المتتبع (مللي ثانية في زمن الجلسة)
+    this.lockT = new Map();
+    this.run = null;
+    this.outbox = [];
+    this.busy = false;
+    this.fails = 0;
+    this.pausedUntil = 0;
+    this.timer = 0;
+  }
+
+  get enabled() { return !!this.url; }
+  get nowMs() { return this.ring.total / (RATE / 1000); }
+
+  // إيقاظ الخادم المجاني إن كان نائماً
+  wake() { if (this.enabled) fetch(this.url + '/', { mode: 'cors' }).catch(() => {}); }
+
+  audio(samples) { this.ring.push(samples); }
+
+  wordTime(i, s, e) {
+    this.times.set(i, { s, e });
+    if (this.times.size > 600) this.times.delete(this.times.keys().next().value);
+  }
+
+  lock(i) {
+    if (!this.enabled) return;
+    const t = this.nowMs;
+    this.lockT.set(i, t);
+    if (this.lockT.size > 600) this.lockT.delete(this.lockT.keys().next().value);
+    const r = this.run, v = this.quran.words[i].v;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.idle(), 4500);
+    if (r && i === r.to) return;
+    // متابعة في الآية نفسها (أو تجاوز كلمة أو كلمتين)
+    if (r && v === r.v && i > r.to && i <= r.to + 3) {
+      r.to = i;
+      if (t - r.t0 > MAX_RUN) this.close();
+      return;
+    }
+    // تثبيت متكرر على آخر ما فُحص: لا جديد
+    if (!r && this.last && this.last.v === v && i <= this.last.to && i >= this.last.to - 1) return;
+    this.close();
+    // أول تثبيت في آية يأتي بعد أن يقرأ القارئ كلمات قبله: نضمها إن عرفنا توقيتها
+    // (إلا ما فُحص قبل قليل من الآية نفسها، ما لم يرجع القارئ إليه)
+    const L = this.last;
+    const back = L && L.v === v && i > L.to ? L.to + 1 : i - 6;
+    this.run = { v, from: Math.max(this.quran.verses[v].first, back), at: i, to: i, t0: t, idle: 0 };
+  }
+
+  // صمت: نرسل الآية إن اكتملت، وإلا ننتظر (القارئ يتنفس أو يتذكر) حتى ١٥ ثانية
+  idle() {
+    const r = this.run;
+    if (!r) return;
+    if (r.to === this.quran.verses[r.v].last || ++r.idle >= 3) this.close();
+    else this.timer = setTimeout(() => this.idle(), 4500);
+  }
+  stop() { clearTimeout(this.timer); this.close(0); }
+
+  close(delay = 1400) {
+    const r = this.run;
+    this.run = null;
+    if (!r) return;
+    this.last = { v: r.v, to: r.to };
+    const V = this.quran.verses[r.v];
+    if (r.to - r.from < 1 && V.last > V.first) return; // كلمة واحدة: لا تكفي
+    r.due = performance.now() + delay;
+    this.outbox.push(r);
+    if (this.outbox.length > 4) this.outbox.shift();
+    setTimeout(() => this.pump(), delay + 50);
+  }
+
+  // بداية المقطع ونهايته في الصوت، والكلمات التي يغطيها فعلاً
+  span(r) {
+    const tm = this.times, lk = this.lockT;
+    let from = r.from;
+    while (from < r.at && !tm.has(from)) from++;   // كلمات قبل أول تثبيت: فقط ما عرفنا توقيته
+    let t0 = tm.get(from)?.s ?? tm.get(from - 1)?.e;
+    if (t0 === undefined) t0 = (lk.get(from - 1) ?? (lk.get(from) ?? this.nowMs) - 2500);
+    let t1 = tm.get(r.to)?.e ?? tm.get(r.to + 1)?.s ?? lk.get(r.to + 1) ?? ((lk.get(r.to) ?? this.nowMs) + 1500);
+    t0 = Math.max(0, t0 - PAD_START, this.nowMs - KEEP / 16);
+    t1 = Math.min(t1 + PAD_END, this.nowMs);
+    return { from, t0, t1 };
+  }
+
+  async pump() {
+    if (this.busy) return;
+    const now = performance.now();
+    const k = this.outbox.findIndex((r) => r.due <= now);
+    if (k < 0) return;
+    const r = this.outbox.splice(k, 1)[0];
+    if (now < this.pausedUntil) return;
+    const { from, t0, t1 } = this.span(r);
+    if (t1 - t0 < 700 || t1 - t0 > 40000) { this.log('مقطع غير صالح', r, t0, t1); return this.pump(); }
+    const wave = this.ring.slice(t0 * 16, t1 * 16);
+    const V = this.quran.verses[r.v];
+    const q = `s=${V.s}&a=${V.a}&w0=${from - V.first}&w1=${r.to - V.first}&fmt=mulaw`;
+    this.busy = true;
+    try {
+      const res = await fetch(`${this.url}/check?${q}`, { method: 'POST', body: mulaw(wave), headers: { 'Content-Type': 'application/octet-stream' } });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      this.fails = 0;
+      const errors = (data.errors || []).map((e) => ({ ...e, i: V.first + e.w })).filter((e) => e.i >= from && e.i <= r.to);
+      this.log(`${V.s}:${V.a} [${from - V.first}-${r.to - V.first}] ${((t1 - t0) / 1000).toFixed(1)}ث → ${errors.length} خطأ ` + JSON.stringify(errors.map((e) => [e.word, e.l, e.type, e.op, e.exp, e.got])));
+      this.onResult({ from, to: r.to, errors });
+    } catch (err) {
+      this.log('تعذر الفحص: ' + (err?.message || err));
+      if (++this.fails >= 3) { this.pausedUntil = performance.now() + 60000; this.fails = 0; this.wake(); }
+    } finally {
+      this.busy = false;
+      setTimeout(() => this.pump(), 50);
+    }
+  }
+}

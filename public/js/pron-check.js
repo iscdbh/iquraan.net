@@ -125,11 +125,11 @@ export class PronChecker {
 
   index(ref) { return this.key.get(`${ref.surah}:${ref.ayah}:${ref.word}`) ?? -1; }
   // كلمة مسموعة مكتملة: تنتظر حتى يثبت المتتبع موضعاً بعدها، ثم نحكم عليها
-  hear(text, conf, tMs) {
+  hear(text, conf, tMs, sMs) {
     if (!text || text.length < 3 || conf < 0.55) return;
     // لا تبدأ كلمة صحيحة بحركة: هذا جزء مقطوع من كلمة، لا نحكم عليه
     if (/^[aiuAIU]/.test(text)) return;
-    this.pending.push({ text, conf, t: tMs });
+    this.pending.push({ text, conf, t: tMs, s: sMs ?? tMs });
     if (this.pending.length > 12) this.pending.shift();
   }
 
@@ -145,7 +145,7 @@ export class PronChecker {
     const keep = [];
     for (const w of this.pending) {
       if (w.t > tMs) { keep.push(w); continue; }
-      const r = this.judge(w.text, g);
+      const r = this.judge(w.text, g, w);
       if (r && r.none) { if (tMs - w.t < 8000) keep.push(w); continue; } // لم تطابق كلمة قريبة: ربما ثُبّت الموضع خطأً
       if (r) out.push(r);
     }
@@ -153,7 +153,7 @@ export class PronChecker {
     return out;
   }
 
-  judge(heard, pos) {
+  judge(heard, pos, w) {
     let best = null;
     for (let g = Math.max(0, pos - 6); g <= pos; g++) {
       const W = this.words[g];
@@ -163,6 +163,8 @@ export class PronChecker {
       if (!best || rel < best.rel) best = { g, d, rel };
     }
     if (!best || best.rel > 0.5) return { none: true };
+    // توقيت الكلمة في الصوت (لقص صوت كل آية وإرساله للفحص الحرفي)
+    if (w && this.onTime) this.onTime(best.g, w.s, w.t);
     const W = this.words[best.g];
     if (best.d === 0) {
       if (this.flagged.has(best.g)) { this.flagged.delete(best.g); return { ok: true, g: best.g, cleared: true }; }
