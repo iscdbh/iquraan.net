@@ -32,6 +32,10 @@ HEARD = 0.6           # the wrong sound must be at least this clear
 MERGE = {(15, 7): 1, (27, 20): 4, (36, 22): 1}
 # Letters that end a word without a sound of their own (madd / silent).
 SILENT_END = set('اىوۥۦ')
+# Consonant swaps people really make; any other swap is the model mishearing.
+CONFUSABLE = {frozenset(p) for p in (
+    'ضظ', 'ضد', 'ظذ', 'ظز', 'ذز', 'ذد', 'ثس', 'ثت', 'صس', 'طت', 'حه', 'عء', 'قك', 'قء', 'قغ', 'غخ', 'سز', 'صز',
+    'تد', 'كء')}
 
 _model = None
 _lock = threading.Lock()
@@ -120,7 +124,7 @@ def letter_starts(text, span):
     return [i for i in range(*span) if is_letter(text[i])]
 
 
-def check(wave, s, a, w0=0, w1=None, debug=False):
+def check(wave, s, a, w0=0, w1=None, debug=False, stops=()):
     wave = np.asarray(wave, dtype=np.float32)
     if len(wave) < 1600:
         return {'errors': []}
@@ -187,6 +191,11 @@ def check(wave, s, a, w0=0, w1=None, debug=False):
                     stop = True
                     break
         pause_after.append(stop)
+    # a waqf sign after the word (sent by the site): a stop there is expected
+    for i, k in enumerate(libs):
+        sw = lib_to_site(s, a, k, 0)[0]
+        if sw in stops and site_to_lib(s, a, sw)[-1] == k:
+            pause_after[i] = True
 
     probs, cid = infer.probs, infer.ids
 
@@ -267,10 +276,15 @@ def check(wave, s, a, w0=0, w1=None, debug=False):
             why = 'edge'                      # audio cut at the segment edge
         elif wi == 0 and op == 'delete' and all((0, x) in cut for x in range(li)):
             why = 'edge'                      # start of the first word cut off
-        elif op == 'insert' and e.error_type == 'normal' and (st == spans[wi][0] or st >= spans[wi][1]):
-            why = 'between-words'             # a sound between two words: breath, echo or a restart
-        elif op == 'insert' and e.expected_ph.startswith('ء') and len(e.expected_ph) == 1:
-            why = 'hamza-release'             # a sakin hamza is released (nabr), not voweled
+        elif op == 'insert' and e.error_type == 'normal':
+            why = 'extra-sound'               # breath, echo, a restart or the model's own noise
+        elif op == 'insert' and e.expected_ph in ('ء', 'و', 'ي'):
+            why = 'release'                   # sakin hamza (nabr) or leen sounds like a short vowel
+        elif e.error_type == 'normal' and op == 'replace' and not any(
+                frozenset((x, y)) in CONFUSABLE for x in e.expected_ph for y in e.preditected_ph if x != y):
+            why = 'unlikely-swap'
+        elif e.error_type == 'normal' and op == 'delete' and e.expected_ph[:1] == 'ه':
+            why = 'soft-ha'                   # a light ha is often swallowed in fast reading
         if why in ('ibtida', 'edge') and wi == 0:
             cut.update((0, x) for x in range(li, li + max(1, n_letters(text[st:en]))))
         doubt = heard = None
@@ -281,7 +295,7 @@ def check(wave, s, a, w0=0, w1=None, debug=False):
                 doubt = chance(miss[0], f0, f1)
             if extra:
                 heard = chance(extra[0], f0, f1)
-            strict = e.error_type == 'normal' and op == 'replace'
+            strict = e.error_type == 'normal'
             if not miss and extra and all(c in e.expected_ph for c in extra):
                 why = 'longer'                  # the same sound held longer: a madd length, not a letter
             elif doubt is not None and doubt >= (0.02 if strict else DOUBT):

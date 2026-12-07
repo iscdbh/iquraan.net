@@ -26,6 +26,7 @@ app.add_middleware(
 )
 
 MAX_WAITING = int(os.environ.get('MAX_WAITING', '8'))
+LOG = os.environ.get('CHECK_LOG') == '1'   # print what was heard and why each difference was (not) marked
 waiting = 0
 waiting_lock = threading.Lock()
 stats = {'checks': 0, 'seconds': 0.0, 'marked': 0, 'busy': 0}
@@ -57,7 +58,7 @@ def health():
 async def check(request: Request,
                 s: int = Query(..., ge=1, le=114), a: int = Query(..., ge=1, le=286),
                 w0: int = Query(0, ge=0), w1: int | None = Query(None, ge=0),
-                fmt: str = Query('mulaw')):
+                fmt: str = Query('mulaw'), stops: str = Query('')):
     global waiting
     body = await request.body()
     if len(body) > core.MAX_SECONDS * 16000 * 2 + 64:
@@ -79,7 +80,12 @@ async def check(request: Request,
         waiting += 1
     t0 = time.time()
     try:
-        res = await run_in_threadpool(core.check, wave, s, a, w0, w1)
+        stop_set = {int(x) for x in stops.split(',') if x.strip().isdigit()}
+        res = await run_in_threadpool(core.check, wave, s, a, w0, w1, LOG, stop_set)
+        if LOG:
+            print(f"{s}:{a} [{w0}-{w1}] {len(wave) / 16000:.1f}s pauses={res.pop('pauses')} stops={sorted(stop_set)}\n"
+                  f"  ref  {res.pop('ref')}\n  pred {res.pop('pred')}\n  marked {[(e['word'], e['l'], e['exp'], e['got']) for e in res['errors']]}\n"
+                  f"  skipped {res.pop('skipped')}", flush=True)
     except ValueError as e:
         raise HTTPException(400, str(e))
     finally:

@@ -5,7 +5,7 @@ import { graphemes } from './mushaf.js';
 const RATE = 16000;
 const KEEP = 150 * RATE;        // نحتفظ بآخر دقيقتين ونصف من الصوت
 const MAX_RUN = 24000;          // أطول مقطع نرسله (مللي ثانية): الآية الطويلة تُقسم
-const PAD_START = 300, PAD_END = 450;
+const PAD_START = 700, PAD_END = 450; // زيادة قبل الآية آمنة: الخادم يتجاهل ما يسبقها
 
 // ترميز µ-law (٨ بت): نصف حجم الصوت دون أن يتأثر السماع
 function mulaw(f) {
@@ -137,9 +137,12 @@ export class Muaalem {
   // بداية المقطع ونهايته في الصوت، والكلمات التي يغطيها فعلاً
   span(r) {
     const tm = this.times, lk = this.lockT;
+    // بداية الكلمة، أو نهاية التي قبلها
+    const anchor = (k) => tm.get(k)?.s ?? tm.get(k - 1)?.e;
     let from = r.from;
-    while (from < r.at && !tm.has(from)) from++;   // كلمات قبل أول تثبيت: فقط ما عرفنا توقيته
-    let t0 = tm.get(from)?.s ?? tm.get(from - 1)?.e;
+    while (from < r.at && anchor(from) === undefined) from++;   // كلمات قبل أول تثبيت: فقط ما عرفنا توقيته
+    let t0 = anchor(from);
+    if (from > r.from && tm.get(from - 1)) t0 = Math.min(t0, tm.get(from - 1).e);
     if (t0 === undefined) t0 = (lk.get(from - 1) ?? (lk.get(from) ?? this.nowMs) - 2500);
     let t1 = tm.get(r.to)?.e ?? tm.get(r.to + 1)?.s ?? lk.get(r.to + 1) ?? ((lk.get(r.to) ?? this.nowMs) + 1500);
     t0 = Math.max(0, t0 - PAD_START, this.nowMs - KEEP / 16);
@@ -158,7 +161,10 @@ export class Muaalem {
     if (t1 - t0 < 700 || t1 - t0 > 40000) { this.log('مقطع غير صالح', r, t0, t1); return this.pump(); }
     const wave = this.ring.slice(t0 * 16, t1 * 16);
     const V = this.quran.verses[r.v];
-    const q = `s=${V.s}&a=${V.a}&w0=${from - V.first}&w1=${r.to - V.first}&fmt=mulaw`;
+    // علامات الوقف في المصحف (صلى، قلى، ج، م، لا، ∴): الوقف عندها متوقع
+    const stops = [];
+    for (let i = from; i <= r.to; i++) if (/[\u06D6-\u06DB]/.test(this.quran.words[i].text)) stops.push(i - V.first);
+    const q = `s=${V.s}&a=${V.a}&w0=${from - V.first}&w1=${r.to - V.first}&fmt=mulaw&stops=${stops.join(',')}`;
     this.busy = true;
     try {
       const res = await fetch(`${this.url}/check?${q}`, { method: 'POST', body: mulaw(wave), headers: { 'Content-Type': 'application/octet-stream' } });
