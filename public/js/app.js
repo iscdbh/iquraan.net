@@ -705,6 +705,7 @@ async function startTilawa(prepared) {
   listening = true; lostCount = 0;
   document.body.classList.add('listening'); fitWide();
   $('mic').classList.add('on');
+  watchWake();
   status(current < 0 ? 'ابدأ التلاوة من أي موضع… سيفتح المصحف على الصفحة تلقائياً' : 'نستمع…');
   debug('المحرك: ' + (tilawa.model.tier === 'full' ? 'النموذج الكامل' : 'النموذج الخفيف') + ' — داخل الجهاز');
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* */ }
@@ -851,6 +852,30 @@ function startMuaalem() {
   window.__iqMuaalem = muaalem;
   muaalem.wake();
 }
+// عدّاد استيقاظ الخادم: ينام بعد دقائق بلا قراءة، ويحتاج نحو نصف دقيقة ليصحو
+let wakeTimer = 0, keepTimer = 0;
+function watchWake() {
+  if (!muaalem?.enabled) return;
+  muaalem.wake();
+  const el = $('wake'), text = el.querySelector('.wake-text'), bar = el.querySelector('.wake-bar i');
+  clearInterval(wakeTimer); clearInterval(keepTimer);
+  keepTimer = setInterval(() => { if (listening) muaalem.keepAlive(); }, 120000);
+  wakeTimer = setInterval(() => {
+    const pct = muaalem.wakePct;
+    if (pct !== null) {
+      el.hidden = false; el.classList.remove('done');
+      text.textContent = `انتظر قليلاً… يستيقظ المعلم القرآني ${ar(pct)}٪`;
+      bar.style.width = pct + '%';
+    } else if (!el.hidden && !el.classList.contains('done')) {
+      if (muaalem.ready) {
+        el.classList.add('done');
+        text.textContent = 'المعلم القرآني جاهز ✓ تابع القراءة';
+        bar.style.width = '100%';
+        setTimeout(() => { el.hidden = true; el.classList.remove('done'); }, 2200);
+      } else el.hidden = true; // تعذر إيقاظه: يبقى الموقع يعمل بالمتتبع وحده
+    }
+  }, 250);
+}
 const M_TYPE = { tashkeel: 'خطأ في الحركة', replace: 'خطأ في الحرف', delete: 'حرف ناقص', insert: 'زيادة في النطق' };
 function onMuaalem({ from, to, errors }) {
   const first = new Map();
@@ -982,6 +1007,7 @@ async function startListening() {
 function stopListening() {
   listening = false;
   muaalem?.stop();
+  clearInterval(wakeTimer); clearInterval(keepTimer); $('wake').hidden = true;
   clearInterval(evTimer);
   if (tMic) {
     const m = tMic, sess = tSession; tMic = null; tSession = null;

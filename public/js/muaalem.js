@@ -71,14 +71,52 @@ export class Muaalem {
     this.busy = false;
     this.fails = 0;
     this.pausedUntil = 0;
+    this.ready = false;       // الخادم صاحٍ والنموذج محمّل
+    this.lastUse = 0;         // آخر رد منه (ينام بعد ٤ دقائق بلا طلبات)
+    this.waking = null;
+    this.wakeT0 = 0;
     this.timer = 0;
   }
 
   get enabled() { return !!this.url; }
   get nowMs() { return this.ring.total / (RATE / 1000); }
 
-  // إيقاظ الخادم المجاني إن كان نائماً
-  wake() { if (this.enabled) fetch(this.url + '/', { mode: 'cors' }).catch(() => {}); }
+  // إيقاظ الخادم إن كان نائماً، والانتظار حتى يحمّل النموذج (عادة نصف دقيقة)
+  get asleep() { return !this.ready || performance.now() - this.lastUse > 220000; }
+  wake() {
+    if (!this.enabled) return Promise.resolve(false);
+    if (!this.asleep) return Promise.resolve(true);
+    if (this.waking) return this.waking;
+    this.ready = false;
+    this.wakeT0 = performance.now();
+    this.waking = (async () => {
+      const until = this.wakeT0 + 180000;
+      while (performance.now() < until) {
+        try {
+          const ctl = new AbortController();
+          const t = setTimeout(() => ctl.abort(), 75000);
+          const r = await fetch(this.url + '/', { signal: ctl.signal, cache: 'no-store' });
+          clearTimeout(t);
+          if (r.ok && (await r.json()).ready) { this.ready = true; this.lastUse = performance.now(); return true; }
+        } catch { /* ما زال يستيقظ */ }
+        await new Promise((res) => setTimeout(res, 1500));
+      }
+      return false;
+    })().finally(() => { this.waking = null; });
+    return this.waking;
+  }
+  // نسبة تقديرية لاستيقاظ الخادم (null إن لم يكن يستيقظ)
+  get wakePct() {
+    if (!this.waking) return null;
+    const sec = (performance.now() - this.wakeT0) / 1000;
+    return Math.min(97, Math.round(100 * (1 - Math.exp(-sec / 16))));
+  }
+  // أثناء الاستماع: إبقاؤه صاحياً حتى لا ينتظر القارئ مرة أخرى بعد توقف طويل
+  keepAlive() {
+    if (!this.enabled || this.waking) return;
+    if (this.asleep) { this.wake(); return; }
+    fetch(this.url + '/', { cache: 'no-store' }).then((r) => { if (r.ok) this.lastUse = performance.now(); }).catch(() => {});
+  }
 
   audio(samples) { this.ring.push(samples); }
 
@@ -130,7 +168,7 @@ export class Muaalem {
     if (r.to - r.from < 1 && V.last > V.first) return; // كلمة واحدة: لا تكفي
     r.due = performance.now() + delay;
     this.outbox.push(r);
-    if (this.outbox.length > 4) this.outbox.shift();
+    if (this.outbox.length > 8) this.outbox.shift();
     setTimeout(() => this.pump(), delay + 50);
   }
 
@@ -170,7 +208,7 @@ export class Muaalem {
       const res = await fetch(`${this.url}/check?${q}`, { method: 'POST', body: mulaw(wave), headers: { 'Content-Type': 'application/octet-stream' } });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const data = await res.json();
-      this.fails = 0;
+      this.fails = 0; this.ready = true; this.lastUse = performance.now();
       const errors = (data.errors || []).map((e) => ({ ...e, i: V.first + e.w })).filter((e) => e.i >= from && e.i <= r.to);
       this.log(`${V.s}:${V.a} [${from - V.first}-${r.to - V.first}] ${((t1 - t0) / 1000).toFixed(1)}ث → ${errors.length} خطأ ` + JSON.stringify(errors.map((e) => [e.word, e.l, e.type, e.op, e.exp, e.got])));
       this.onResult({ from, to: r.to, errors });

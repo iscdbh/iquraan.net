@@ -244,6 +244,18 @@ dialog.pick { width: min(94vw, 460px); }
 }
 .controls > * { pointer-events: auto; }
 .status { margin: 0; color: var(--muted); font-size: 14px; text-align: center; min-height: 1.4em; }
+/* انتظار استيقاظ «المعلم القرآني» */
+.wake {
+  margin: 0 0 2px; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  font-size: 14px; color: var(--brown); text-align: center;
+  padding: 7px 16px 9px; border-radius: 14px;
+  background: rgba(252, 245, 229, .97); border: 1px solid rgba(162, 116, 47, .45);
+  box-shadow: 0 6px 18px rgba(70, 45, 10, .10);
+}
+.wake[hidden] { display: none; }
+.wake-bar { width: min(220px, 60vw); height: 4px; border-radius: 2px; background: rgba(162, 116, 47, .18); overflow: hidden; }
+.wake-bar i { display: block; height: 100%; width: 0; background: var(--green); transition: width .3s; }
+.wake.done { color: var(--green); }
 .mic {
   width: 60px; height: 60px; border-radius: 50%; border: 0; cursor: pointer;
   background: var(--green); color: #fff;
