@@ -74,6 +74,8 @@ export class Muaalem {
     this.busy = false;
     this.fails = 0;
     this.pausedUntil = 0;
+    this.base = 0;            // بداية جلسة المتتبع الحالية في زمن الصوت المحفوظ (مللي ثانية)
+    this.onSend = null;       // آية أُرسلت للفحص (لإظهار أنها تُفحص)
     this.ready = false;       // الخادم صاحٍ والنموذج محمّل
     this.lastUse = 0;         // آخر رد منه (ينام بعد ٤ دقائق بلا طلبات)
     this.waking = null;
@@ -123,14 +125,18 @@ export class Muaalem {
 
   audio(samples) { this.ring.push(samples); }
 
+  // جلسة جديدة للمتتبع: أزمنته تبدأ من الصفر، وصوتنا متصل بما قبله
+  beginSession() { this.base = this.nowMs; }
+
+  // الأزمنة بزمن الجلسة (من المتتبع)، لا بوقت وصول الحدث: المتتبع قد يتأخر عن الصوت في الأجهزة البطيئة
   wordTime(i, s, e) {
-    this.times.set(i, { s, e });
+    this.times.set(i, { s: this.base + s, e: this.base + e });
     if (this.times.size > 600) this.times.delete(this.times.keys().next().value);
   }
 
-  lock(i) {
+  lock(i, tMs) {
     if (!this.enabled) return;
-    const t = this.nowMs;
+    const t = tMs !== undefined ? this.base + tMs : this.nowMs;
     this.lockT.set(i, t);
     if (this.lockT.size > 600) this.lockT.delete(this.lockT.keys().next().value);
     const r = this.run, v = this.quran.words[i].v;
@@ -232,6 +238,7 @@ export class Muaalem {
     const q = `s=${V.s}&a=${V.a}&w0=${from - V.first}&w1=${r.to - V.first}&fmt=mulaw&stops=${stops.join(',')}${this.debug ? '&debug=1' : ''}`;
     this.busy = true;
     const sent = performance.now();
+    this.onSend?.(r.v, true);
     try {
       const res = await fetch(`${this.url}/check?${q}`, { method: 'POST', body: mulaw(wave), headers: { 'Content-Type': 'application/octet-stream' } });
       if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -246,6 +253,7 @@ export class Muaalem {
       this.log('تعذر الفحص: ' + (err?.message || err));
       if (++this.fails >= 3) { this.pausedUntil = performance.now() + 60000; this.fails = 0; this.wake(); }
     } finally {
+      this.onSend?.(r.v, false);
       this.busy = false;
       setTimeout(() => this.pump(), 50);
     }

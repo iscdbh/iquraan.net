@@ -4,6 +4,8 @@ import { CAST_APP_ID, CAST_NS, CHECK_URL } from './config.js';
 import { PronChecker, WordAssembler } from './pron-check.js';
 import { Muaalem, letterToGrapheme, phonText } from './muaalem.js';
 
+const checking = new Set(); // آيات تُفحص الآن عند «المعلم القرآني»
+
 const $ = (id) => document.getElementById(id);
 const PROFILE_KEY = 'iquraan.profile';
 const PAGE_KEY = 'iquraan.lastPage';
@@ -101,6 +103,7 @@ function renderPage(p) {
   shownPage = p;
   try { localStorage.setItem(PAGE_KEY, p); } catch { /* */ }
   renderMushafPage($('page'), quran, p, markErrors ? wrong : null);
+  for (const vi of checking) $('page').querySelector(`.ayah-no[data-v="${vi}"]`)?.classList.add('checking');
   for (const i of wrong) { const el = document.querySelector(`#page .w[data-i="${i}"]`); if (el) paintWrong(el, i); }
   $('sheet').classList.toggle('even', p % 2 === 0);
   $('sheet').classList.toggle('odd', p % 2 === 1);
@@ -692,6 +695,7 @@ async function startTilawa(prepared) {
   // نفس الصوت الذي يسمعه المتتبع (١٦ كيلوهرتز) نحتفظ به لإرسال كل آية للفحص الحرفي
   if (muaalem?.enabled) {
     const push = tSession.pushAudio.bind(tSession);
+    muaalem.beginSession();
     tSession.pushAudio = (samples, rate) => { muaalem.audio(samples); return push(samples, rate); };
     muaalem.wake();
   }
@@ -745,7 +749,8 @@ function choosePosition(e) {
 }
 
 function onTilawaEvent(e) {
-  if (devMode && e.type !== 'capabilities') devEvents.push(e);
+  // في ملف التجربة: متى وصل الحدث (بزمن الجلسة) لمعرفة تأخر المتتبع عن الصوت
+  if (devMode && e.type !== 'capabilities') devEvents.push(muaalem ? { ...e, arrivedMs: Math.round(muaalem.nowMs - muaalem.base) } : e);
   if (e.type === 'position') {
     if (e.state === 'lost' && current >= 0) { status('نبحث عن موضع القراءة…'); return; }
     const pick = choosePosition(e);
@@ -754,7 +759,7 @@ function onTilawaEvent(e) {
       return;
     }
     const { w, i } = pick;
-    muaalem?.lock(i);
+    muaalem?.lock(i, e.timeMs);
     if (pron) {
       const g = pron.index(w.word);
       lockLog.push(`${w.word.ayah}:${w.word.word}`); if (lockLog.length > 300) lockLog.shift();
@@ -851,6 +856,14 @@ function startMuaalem() {
   muaalem = new Muaalem({ url, quran, onResult: onMuaalem, debug: devMode, keepSec: devMode ? 600 : 150,
     log: (...a) => { if (devMode) console.log('[المعلم]', ...a); } });
   muaalem.onNote = paintCheckLog;
+  // رقم الآية ينبض وهي تُفحص، فيعرف القارئ أن النتيجة قادمة
+  muaalem.onSend = (vi, on) => {
+    checking[on ? 'add' : 'delete'](vi);
+    for (const el of document.querySelectorAll(`.ayah-no[data-v="${vi}"]`)) {
+      el.classList.toggle('checking', on);
+      if (!on) { el.classList.add('checked'); setTimeout(() => el.classList.remove('checked'), 1600); }
+    }
+  };
   window.__iqMuaalem = muaalem;
   muaalem.wake();
 }

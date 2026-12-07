@@ -166,6 +166,11 @@ body {
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cg fill='%23fcf5e5' stroke='%23a2742f' stroke-width='.9'%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%280 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%2830 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%2860 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%2890 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%28120 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%28150 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%28180 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%28210 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%28240 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%28270 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%28300 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%28330 20 20%29'/%3E%3C/g%3E%3Ccircle cx='20' cy='20' r='16' fill='%23fcf5e5' stroke='%23a2742f' stroke-width='1.5'/%3E%3Ccircle cx='20' cy='20' r='14.3' fill='none' stroke='%23a2742f' stroke-width='.6'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
+/* الآية تُفحص الآن عند «المعلم القرآني»، ثم انتهى فحصها */
+.ayah-no.checking { animation: checking 1.1s ease-in-out infinite; }
+@keyframes checking { 50% { transform: scale(1.18); filter: drop-shadow(0 0 4px rgba(25, 110, 80, .55)); } }
+.ayah-no.checked { filter: drop-shadow(0 0 5px rgba(25, 110, 80, .7)); transition: filter .4s; }
+
 /* رقم الصفحة في إطار مزخرف أسفل الطرف الخارجي */
 .page-foot { display: flex; justify-content: flex-start; padding: 12px 18px 0; }
 .sheet.even .page-foot { justify-content: flex-end; }
