@@ -33,6 +33,14 @@
     <select id="country" name="country" required></select>
     <p id="country-hint" class="hint"></p>
 
+    <p class="purpose-title">الغرض</p>
+    <div class="purpose" role="radiogroup" aria-label="الغرض من الموقع">
+      <label class="opt"><input type="radio" name="mode" value="tilawa" checked>
+        <b>التلاوة</b><small>يتابع قراءتكم على المصحف ويكشف الأخطاء</small></label>
+      <label class="opt"><input type="radio" name="mode" value="hifz">
+        <b>الحفظ</b><small>الصفحة مخفية، وتظهر كل كلمة حين تقرؤونها</small></label>
+    </div>
+
     <button type="submit" class="btn primary">متابعة</button>
   </form>
   <div id="live-now" class="live-now" hidden>
@@ -54,6 +62,9 @@
         <button id="errors-btn" class="err-label" type="button" aria-label="قائمة الأخطاء"><span>الأخطاء</span></button>
         <i class="err-load" aria-hidden="true"></i>
       </div>
+      <button id="hifz-reset" class="chip hifz-only" type="button" aria-label="إخفاء الصفحة من جديد">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 5.1A9.9 9.9 0 0 1 12 5c5 0 9 4.5 10 7-.4 1-1.2 2.3-2.4 3.5M6.6 6.6C4.4 8 2.8 10.1 2 12c1 2.5 5 7 10 7 1.8 0 3.4-.6 4.8-1.4M9.9 9.9a3 3 0 0 0 4.2 4.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
       <button id="tv-btn" class="chip" type="button" aria-label="عرض على شاشة المجلس">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v11H3zM8 20h8M12 16v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>الشاشة</span>
       </button>

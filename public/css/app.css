@@ -195,6 +195,32 @@ button.live { border: 0; background: none; padding: 0; font: inherit; font-weigh
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cg fill='%23fcf5e5' stroke='%23a2742f' stroke-width='.9'%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%280 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%2830 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%2860 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%2890 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%28120 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%28150 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%28180 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%28210 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%28240 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%28270 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%28300 20 20%29'/%3E%3Cellipse cx='20' cy='2.6' rx='1.7' ry='2.4' transform='rotate%28330 20 20%29'/%3E%3C/g%3E%3Ccircle cx='20' cy='20' r='16' fill='%23fcf5e5' stroke='%23a2742f' stroke-width='1.5'/%3E%3Ccircle cx='20' cy='20' r='14.3' fill='none' stroke='%23a2742f' stroke-width='.6'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
+/* الغرض: التلاوة أو الحفظ */
+.purpose-title { margin: 14px 0 6px; font-weight: 700; text-align: start; }
+.purpose { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 18px; }
+.purpose .opt {
+  display: flex; flex-direction: column; gap: 4px; padding: 12px 10px; border-radius: 14px; cursor: pointer;
+  border: 1.5px solid var(--line); background: var(--page); text-align: center; margin: 0;
+}
+.purpose .opt input { position: absolute; opacity: 0; pointer-events: none; }
+.purpose .opt b { font-size: 18px; }
+.purpose .opt small { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+.purpose .opt:has(input:checked) { border-color: var(--green); background: rgba(30, 110, 80, .07); box-shadow: 0 0 0 3px rgba(30, 110, 80, .12); }
+.purpose .opt:has(input:checked) b { color: var(--green); }
+.purpose .opt:has(input:focus-visible) { outline: 2px solid var(--green); outline-offset: 2px; }
+
+/* الحفظ: الكلمات مخفية حتى تُقرأ؛ وما تجاوزه القارئ فراغ بخط خفيف */
+.hifz-only { display: none; }
+body.hifz .hifz-only { display: inline-flex; }
+#hifz-reset { padding: 6px 9px; }
+#hifz-reset svg { width: 19px; height: 19px; }
+body.hifz .w:not(.seen) { color: transparent !important; background: none !important; }
+body.hifz .w:not(.seen) .bad { color: transparent !important; }
+body.hifz .w.wrong:not(.seen) { box-shadow: inset 0 -2px 0 rgba(192, 57, 43, .35); }
+body.hifz .ayah-no:not(.seen) { visibility: hidden; }
+body.hifz .w.seen { animation: hifz-in .35s ease-out; }
+@keyframes hifz-in { from { opacity: 0; } to { opacity: 1; } }
+
 /* نافذة الكلمة الخاطئة */
 .word-pop {
   position: fixed; z-index: 20; width: max-content; max-width: min(92vw, 380px); box-sizing: border-box;

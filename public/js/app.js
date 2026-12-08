@@ -64,6 +64,7 @@ async function openSetup(existing) {
   watchLive(true);
   const sel = $('country');
   $('majlis').value = existing?.majlis || '';
+  for (const r of document.querySelectorAll('input[name="mode"]')) r.checked = r.value === (existing?.mode || 'tilawa');
   fillCountries(sel, existing?.country || 'BH');
   if (!existing?.country) {
     $('country-hint').textContent = 'جارٍ تحديد دولتك…';
@@ -77,7 +78,7 @@ $('setup-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const majlis = $('majlis').value.trim();
   if (!majlis) return;
-  const p = { majlis, country: $('country').value };
+  const p = { majlis, country: $('country').value, mode: document.querySelector('input[name="mode"]:checked')?.value || 'tilawa' };
   saveProfile(p);
   openRead(p);
 });
@@ -104,6 +105,7 @@ function renderPage(p) {
   renderMushafPage($('page'), quran, p, markErrors ? wrong : null);
   for (const vi of checking) $('page').querySelector(`.ayah-no[data-v="${vi}"]`)?.classList.add('checking');
   for (const i of wrong) { const el = document.querySelector(`#page .w[data-i="${i}"]`); if (el) paintWrong(el, i); }
+  if (hifz) paintRevealed($('page'));
   $('sheet').classList.toggle('even', p % 2 === 0);
   $('sheet').classList.toggle('odd', p % 2 === 1);
   if (document.activeElement !== $('page-no')) $('page-no').value = ar(p);
@@ -174,6 +176,8 @@ function setWrong(i, on, info) {
     if (inf.slip && inf.li === undefined) inf.li = letterIndex(quran.words[i].text, inf.slip.form, inf.slip.k);
     wrong.add(i); errorInfo.set(i, inf);
   } else { wrong.delete(i); errorInfo.delete(i); if (popWord === i) hideWordPop(); }
+  // في الحفظ: الكلمة المتجاوزة تبقى فراغاً (لا تُكشف)
+  if (hifz && on && errorInfo.get(i)?.type === 'كلمة متجاوزة') hide([i]);
   paintErrorCount();
   const el = document.querySelector(`#page .w[data-i="${i}"]`);
   if (el) paintWrong(el, i);
@@ -478,6 +482,7 @@ function openRead(p) {
   const fromQr = new URLSearchParams(location.search).get('tv');
   if (fromQr && /^\d{4}$/.test(fromQr) && !tv) { connectTv(fromQr); history.replaceState(null, '', '/'); }
   $('live-name').textContent = p.majlis;
+  setHifz(p.mode === 'hifz');
   let last = 1;
   try { last = parseInt(localStorage.getItem(PAGE_KEY), 10) || 1; } catch { /* */ }
   renderPage(last);
@@ -647,7 +652,13 @@ function noteFor(i) {
 fetch('/data/profile.json').then((r) => r.json()).then((p) => { wordProfile = p; if (pron) pron.setProfile(p); }).catch(() => {});
 const newPron = () => {
   const p = new PronChecker(pronRef); p.setWatch(watchList); p.setProfile(wordProfile);
-  p.onTime = (g, s, e) => { const W = p.words[g]; const di = quran.wordAt({ surah: W.s, ayah: W.a, word: W.w }); if (di >= 0) muaalem?.wordTime(di, s, e); };
+  p.onTime = (g, s, e) => {
+    const W = p.words[g]; const di = quran.wordAt({ surah: W.s, ayah: W.a, word: W.w });
+    if (di < 0) return;
+    muaalem?.wordTime(di, s, e);
+    // في الحفظ: كلمة سُمعت فعلاً (ومنها ما قرأه قبل أن يُعرف موضعه في أول القراءة) تظهر
+    if (hifz && current >= 0 && di <= current + 1 && di >= current - 8) reveal([di]);
+  };
   return p;
 };
 let pronRef = null, pron = null, asm = null, evTimer = 0, evSeen = 0, lastLock = -1, lockStreak = 0, pendingSkip = null;
@@ -834,6 +845,7 @@ function onTilawaEvent(e) {
       }
     }
     if (current < 0 || /^(نبحث|هذه الآية)/.test($('status').textContent)) status('نتابع معكم…');
+    if (hifz) revealUpTo(i);
     if (i !== current) moveTo(i);
     return;
   }
@@ -851,6 +863,45 @@ function onTilawaEvent(e) {
     }
   }
 }
+
+/* ===== الحفظ: الصفحة مخفية، وتظهر كل كلمة حين يقرؤها القارئ، وما تجاوزه يبقى فراغاً ===== */
+let hifz = false, lastReveal = -1;
+const revealed = new Set();
+function setHifz(on) {
+  hifz = on;
+  document.body.classList.toggle('hifz', on);
+  if (quran && shownPage) paintRevealed($('page'));
+  display({ t: 'hifz', on, rv: on ? [...revealed] : [] });
+}
+function paintRevealed(root) {
+  for (const el of root.querySelectorAll('.w[data-i]')) el.classList.toggle('seen', revealed.has(+el.dataset.i));
+  for (const el of root.querySelectorAll('.ayah-no[data-v]')) el.classList.toggle('seen', revealed.has(quran.verses[+el.dataset.v].last));
+}
+function show_(list, on) {
+  for (const i of list) {
+    if (on) revealed.add(i); else revealed.delete(i);
+    document.querySelector(`#page .w[data-i="${i}"]`)?.classList.toggle('seen', on);
+    const vi = quran.words[i].v;
+    if (quran.verses[vi].last === i) document.querySelector(`#page .ayah-no[data-v="${vi}"]`)?.classList.toggle('seen', on);
+  }
+  if (list.length) display({ t: 'rv', i: list, on });
+}
+const reveal = (list) => show_(list.filter((i) => !revealed.has(i)), true);
+const hide = (list) => show_(list.filter((i) => revealed.has(i)), false);
+// الكلمة التي قرأها الآن، والتي بينها وبين السابقة إن كانت كلمة واحدة (المتتبع قد لا يثبت كل كلمة).
+// قفزة أكبر = كلمات أو آيات تجاوزها، فتبقى فراغاً
+function revealUpTo(i) {
+  const list = [i];
+  if (lastReveal >= 0 && i - lastReveal === 2) list.push(i - 1);
+  reveal(list);
+  lastReveal = i;
+}
+$('hifz-reset').addEventListener('click', () => {
+  const p = shownPage, list = [];
+  for (const i of revealed) if (quran.words[i].page === p) list.push(i);
+  hide(list);
+  lastReveal = -1;
+});
 
 /* ===== الاستعاذة والبسملة و«صدق الله العظيم»: ليست آيات نبحث عنها، فنكتبها كما هي =====
    أكثر من يبدأ يقرأ الاستعاذة، وبعدها مباشرة البسملة (إلا في أول التوبة)، فنعرفهما من أول كلمة */
@@ -1348,7 +1399,10 @@ function paintTvBtn(state) {
   b.classList.toggle('on', !!tv && state === 'open');
   b.querySelector('span').textContent = tv ? ar(tvCode) : 'الشاشة';
 }
-function stateMsg() { return { t: 'hello', majlis: getProfile()?.majlis || '', p: shownPage, i: current, w: markErrors ? [...wrong].map((i) => [i, errorInfo.get(i)?.li ?? -1]) : [] }; }
+function stateMsg() {
+  return { t: 'hello', majlis: getProfile()?.majlis || '', p: shownPage, i: current, w: markErrors ? [...wrong].map((i) => [i, errorInfo.get(i)?.li ?? -1]) : [],
+    hz: hifz, rv: hifz ? [...revealed] : [] };
+}
 function sendState() { tv?.send(stateMsg()); }
 
 // كل ما يُعرض على التلفاز: شاشة برمز، أو كروم كاست
