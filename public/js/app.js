@@ -1509,10 +1509,14 @@ function setPresent(on) {
   document.body.classList.toggle('present', on);
   document.body.classList.toggle('hide-errors', on && !$('present-errors').checked);
   fitWide();
-  try { localStorage.setItem('iquraan.presentErrors', $('present-errors').checked ? '1' : '0'); } catch { /* */ }
   setTimeout(highlight, 50);
 }
-try { $('present-errors').checked = localStorage.getItem('iquraan.presentErrors') === '1'; } catch { /* */ }
+// الكلمات الحمراء تظهر على التلفاز افتراضياً، ويمكن للقارئ إزالة العلامة
+try { $('present-errors').checked = localStorage.getItem('iquraan.tvErrors') !== '0'; } catch { /* */ }
+$('present-errors').addEventListener('change', (e) => {
+  try { localStorage.setItem('iquraan.tvErrors', e.target.checked ? '1' : '0'); } catch { /* */ }
+  if (document.body.classList.contains('present')) setPresent(true);
+});
 $('present-on').addEventListener('click', () => {
   $('tv-dialog').close();
   setPresent(true);
