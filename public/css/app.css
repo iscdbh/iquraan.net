@@ -221,6 +221,16 @@ body.hifz .ayah-no:not(.seen) { visibility: hidden; }
 body.hifz .w.seen { animation: hifz-in .35s ease-out; }
 @keyframes hifz-in { from { opacity: 0; } to { opacity: 1; } }
 
+/* الآية المضغوطة للنسخ، ورسالة «تم نسخ الآية» */
+#page .w.copying { background: rgba(30, 110, 80, .14); border-radius: 6px; }
+#page { -webkit-touch-callout: none; }
+.toast {
+  position: fixed; left: 50%; bottom: 120px; z-index: 30; transform: translate(-50%, 12px);
+  padding: 10px 22px; border-radius: 999px; background: rgba(30, 60, 45, .94); color: #fff;
+  font-size: 15px; font-weight: 700; opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
 /* نافذة الكلمة الخاطئة */
 .word-pop {
   position: fixed; z-index: 20; width: max-content; max-width: min(92vw, 380px); box-sizing: border-box;

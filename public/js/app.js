@@ -330,7 +330,47 @@ const W = () => innerWidth;
 $('sheet').addEventListener('pointerdown', (e) => {
   if (e.button > 0 || e.target.closest('button, input, a, .page-head, .page-medal')) return;
   drag = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, mode: null, word: e.target.closest('#page .w.wrong') };
+  // ضغطة مطولة على آية: تُظلَّل، وتُنسخ حين يرفع إصبعه
+  const vEl = e.target.closest('#page .w[data-i], #page .ayah-no[data-v]');
+  if (vEl) {
+    const vi = vEl.dataset.v !== undefined ? +vEl.dataset.v : quran.words[+vEl.dataset.i].v;
+    const d = drag;
+    d.hold = setTimeout(() => { if (drag === d && !d.mode) { d.copyV = vi; markAyah(vi, true); navigator.vibrate?.(15); } }, 550);
+  }
 });
+// تظليل الآية المضغوطة
+function markAyah(vi, on) {
+  const V = quran.verses[vi];
+  for (let i = V.first; i <= V.last; i++) document.querySelector(`#page .w[data-i="${i}"]`)?.classList.toggle('copying', on);
+}
+// نسخ الآية بنصها ومكانها
+async function copyAyah(vi) {
+  const V = quran.verses[vi];
+  const words = [];
+  for (let i = V.first; i <= V.last; i++) words.push(quran.words[i].text);
+  const name = quran.surahName(V.s).replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, ''); // الحجر بلا تشكيل
+  const text = `${words.join(' ')}\n[سورة ${name} · الآية ${ar(V.a)}]\n\niQuraan.net`;
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch { /* المتصفح منع الطريقة الحديثة */ }
+  if (!ok) {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:0;opacity:0';
+    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+    try { ok = document.execCommand('copy'); } catch { /* */ }
+    ta.remove();
+  }
+  toast(ok ? 'تم نسخ الآية' : 'تعذر النسخ في هذا المتصفح');
+}
+let toastTimer = 0;
+function toast(t) {
+  const el = $('toast');
+  el.textContent = t;
+  el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+}
+// القائمة التي تظهر بالضغط المطول (أندرويد والكمبيوتر) لا نريدها على المصحف
+$('sheet').addEventListener('contextmenu', (e) => { if (e.target.closest('#page')) e.preventDefault(); });
 function startDrag(mode) {
   const corner = drag.y > innerHeight / 2 ? 'bottom' : 'top';
   if (mode === 'away') {
@@ -352,6 +392,8 @@ function startDrag(mode) {
 addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (drag.copyV !== undefined) return;                                 // ضغطة مطولة: لا نقلب الصفحة
+  if (Math.hypot(dx, dy) > 10) clearTimeout(drag.hold);
   if (!drag.mode) {
     if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.3) { if (!startDrag(dx > 0 ? 'away' : 'land')) { drag = null; return; } }
     else { if (Math.abs(dy) > 14) drag = null; return; }
@@ -363,6 +405,12 @@ addEventListener('pointermove', (e) => {
 function endDrag(e, cancelled) {
   if (!drag || (e && e.pointerId !== drag.id)) return;
   const d = drag; drag = null;
+  clearTimeout(d.hold);
+  if (d.copyV !== undefined) {
+    markAyah(d.copyV, false);
+    if (!cancelled && e) copyAyah(d.copyV);
+    return;
+  }
   if (!d.mode) {
     // ضغطة: يسار الصفحة للتالية، ويمينها للسابقة
     if (cancelled || !e) return;
