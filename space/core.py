@@ -294,6 +294,8 @@ def check(wave, s, a, w0=0, w1=None, debug=False, stops=()):
             why = 'edge'                      # audio cut at the segment edge
         elif wi == 0 and op == 'delete' and all((0, x) in cut for x in range(li)):
             why = 'edge'                      # start of the first word cut off
+        elif op == 'delete' and e.error_type != 'normal' and li == 0 and len(letters) > 1:
+            why = 'reduced'                   # a word cannot start with a sakin letter: the vowel was only said quickly
         elif op == 'insert' and e.error_type == 'normal':
             why = 'extra-sound'               # breath, echo, a restart or the model's own noise
         elif op == 'insert' and e.expected_ph in ('ء', 'و', 'ي'):

@@ -684,6 +684,8 @@ async function loadTilawaOnce() {
   try {
     // كل ملفات المحرك مستضافة داخل موقعنا (النموذج الخفيف، المرجع، ONNX Runtime)
     tilawa = await createTilawa({ assetBase: base, tier: 'lite', onProgress, recordEvidence: true });
+    // نطلب من المتصفح ألا يمسح المحرك المحفوظ (يُحمَّل مرة واحدة في أول زيارة)
+    navigator.storage?.persist?.().catch(() => {});
     // مرجع النطق (نفس الملف الذي حمّله المحرك، يأتي من ذاكرة المتصفح)
     fetch(base + 'reference/ref-v3.json').then((r) => r.json()).then((ref) => { pronRef = ref; }).catch(() => {});
   } finally {
@@ -733,6 +735,7 @@ async function startTilawa(prepared) {
   $('mic').classList.add('on');
   watchWake();
   liveBeat(true);
+  listenAt = performance.now();
   status(current < 0 ? 'ابدأ التلاوة من أي موضع… سيفتح المصحف على الصفحة تلقائياً' : 'نستمع…');
   debug('المحرك: ' + (tilawa.model.tier === 'full' ? 'النموذج الكامل' : 'النموذج الخفيف') + ' — داخل الجهاز');
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* */ }
@@ -748,8 +751,8 @@ function choosePosition(e) {
   if (!cands.length || (e.state !== 'locked' && e.state !== 'ambiguous')) return null;
   const now = performance.now();
   if (now - lastSeqAt > 8000) momentum = Math.min(momentum, 2); // بعد صمت طويل تضعف الثقة بالمواصلة
-  // أول موضع: نقبل الأفضل إذا كان مثبتاً
-  if (current < 0) return e.state === 'locked' ? cands[0] : null;
+  // أول موضع: نقبل الأفضل إذا كان مثبتاً (إلا أثناء الاستعاذة: «من الشيطان الرجيم» تشبه آخر النحل ٩٨)
+  if (current < 0) return e.state === 'locked' && !openingHold() ? cands[0] : null;
   // الأغلب أن القارئ إذا أخطأ يرجع إلى أول الآية (هذه أو التي قبلها، أو آية قريبة فيها خطأ) ويعيدها كاملة
   const cv = quran.words[current].v;
   const backTo = Math.min(current - NEAR_BACK, quran.verses[Math.max(0, cv - 1)].first);
@@ -760,6 +763,7 @@ function choosePosition(e) {
     return false;
   };
   const near = cands.find((c) => (c.i >= backTo && c.i <= current + NEAR_AHEAD) || restart(c));
+  if (!near && openingHold()) return null; // أثناء الاستعاذة أو «صدق الله العظيم»: لا نقفز إلى آية بعيدة
   if (near) {
     pendingFar = null;
     const d = near.i - current;
@@ -784,12 +788,13 @@ function onTilawaEvent(e) {
   // في ملف التجربة: متى وصل الحدث (بزمن الجلسة) لمعرفة تأخر المتتبع عن الصوت
   if (devMode && e.type !== 'capabilities') devEvents.push(muaalem ? { ...e, arrivedMs: Math.round(muaalem.nowMs - muaalem.base) } : e);
   if (e.type === 'position') {
-    if (e.state === 'lost' && current >= 0) { status('نبحث عن موضع القراءة…'); return; }
+    if (e.state === 'lost' && current >= 0) { if (!openingHold()) status('نبحث عن موضع القراءة…'); return; }
     const pick = choosePosition(e);
     if (!pick) {
-      if (e.state === 'ambiguous') status('هذه الآية تتكرر في أكثر من موضع… تابع القراءة');
+      if (e.state === 'ambiguous' && !openingHold()) status('هذه الآية تتكرر في أكثر من موضع… تابع القراءة');
       return;
     }
+    lastPickAt = performance.now();
     const { w, i } = pick;
     muaalem?.lock(i, e.timeMs);
     // قرأ الكلمة التي كان قد تجاوزها (رجع إليها): يزول الخطأ
@@ -847,24 +852,48 @@ function onTilawaEvent(e) {
   }
 }
 
-/* ===== الاستعاذة والبسملة: المحرك يتجاوزهما في البحث، ونُظهر للقارئ أننا سمعناهما ===== */
+/* ===== الاستعاذة والبسملة و«صدق الله العظيم»: ليست آيات نبحث عنها، فنكتبها كما هي =====
+   أكثر من يبدأ يقرأ الاستعاذة، وبعدها مباشرة البسملة (إلا في أول التوبة)، فنعرفهما من أول كلمة */
 const skel = (t) => t.replace(/[aiuAIUں~]/g, '');
-let openingWords = [], openingTimer = 0;
+let openingWords = [], openingTimer = 0, openingAt = 0, expectBasmala = 0, lastPickAt = 0, listenAt = 0;
+// لا نبحث ولا نقول «آية متشابهة» أثناءها، ولا في ثواني البداية قبل أن نعرف موضعاً (غالباً استعاذة أو بسملة)
+const openingHold = () => performance.now() - openingAt < 4500 || (current < 0 && performance.now() - listenAt < 7000);
+function atStart() {
+  // بداية القراءة، أو بعد سكتة، أو بعد آخر آية في سورة (القارئ سيبدأ سورة جديدة)
+  if (current < 0 || performance.now() - lastPickAt > 3500) return true;
+  const vi = quran.words[current].v, v = quran.verses[vi], nv = quran.verses[vi + 1];
+  return current >= v.last - 1 && (!nv || nv.s !== v.s);
+}
 function noteOpening(text) {
-  openingWords.push(skel(text));
+  const t = skel(text);
+  const begin = atStart();
+  openingWords.push(t);
   if (openingWords.length > 7) openingWords.shift();
-  const w = openingWords;
-  const find = (re, from = 0) => { for (let k = from; k < w.length; k++) if (re.test(w[k])) return k; return -1; };
-  // أعوذ بالله من الشيطان الرجيم (ولا نخلطها بـ«أعوذ بالله أن أكون» أو «فاستعذ بالله»)
-  const a = find(/^ء?عو?ذ/);
-  if (a >= 0 && find(/شيطن|شطن|رجم/, a + 1) >= 0) { showOpening('الاستعاذة'); openingWords = []; return; }
-  // بسم الله الرحمن الرحيم — إلا في سورة النمل (إنه من سليمان وإنه بسم الله…) فهي من الآية
-  const b = find(/^بسم/);
-  if (b >= 0 && find(/رحمن/, b + 1) >= 0 && find(/رحم$/, b + 1) >= 0) {
-    openingWords = [];
+  const all = openingWords.join(''); // الكلمات قد تُسمع متصلة أو منفصلة
+  // أعوذ بالله من الشيطان الرجيم: من أول كلمة إذا جاءت في البداية، وإلا حين تكتمل
+  // (ولا نخلطها بـ«أعوذ بالله أن أكون» وسط القراءة)
+  if ((begin && /^ء?عو?ذ/.test(t)) || /ء?عو?ذ.{0,8}(شيطن|شطن|رجم)/.test(all)) {
+    openingWords = []; expectBasmala = performance.now();
+    showOpening('الاستعاذة');
+    return;
+  }
+  // بقية الاستعاذة (بالله من الشيطان الرجيم): نبقى عليها
+  if (performance.now() - expectBasmala < 8000 && /شيطن|شطن|رجم|بلل|ءلل/.test(t)) openingAt = performance.now();
+  // البسملة: من أول كلمة إذا جاءت بعد الاستعاذة أو في بداية القراءة أو بعد ختام سورة
+  // (ليست من الآيات إلا في سورة النمل: إنه من سليمان وإنه بسم الله…، ولا تُقرأ في أول التوبة)
+  const early = /^بسم/.test(t) && (begin || performance.now() - expectBasmala < 15000);
+  if (early || /بسم.{0,8}رحمن.{0,4}رحم/.test(all)) {
+    openingWords = []; expectBasmala = 0;
     const v = current >= 0 ? quran.verses[quran.words[current].v] : null;
     if (v && v.s === 27 && (v.a === 29 || v.a === 30)) return;
+    if (v && v.s === 8 && current >= v.last - 1 && v.a === 75) return; // بعد الأنفال تأتي التوبة بلا بسملة
     showOpening('البسملة');
+    return;
+  }
+  // صدق الله العظيم في ختام القراءة
+  if (/صدق.{0,3}لل.{0,6}عظم/.test(all)) {
+    openingWords = [];
+    showOpening('صدق الله العظيم');
   }
 }
 function showOpening(name) {
@@ -873,7 +902,8 @@ function showOpening(name) {
   el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
   clearTimeout(openingTimer);
   openingTimer = setTimeout(() => el.classList.remove('show'), 3200);
-  if (current < 0 || /^نبحث/.test($('status').textContent)) status(name + '… تابع القراءة وسيفتح المصحف على موضعها');
+  openingAt = performance.now();
+  status(name === 'صدق الله العظيم' ? 'صدق الله العظيم' : current < 0 ? name + '… تابع القراءة وسيفتح المصحف على موضعها' : name + '…');
   display({ t: 'opening', name, majlis: getProfile()?.majlis || '' });
 }
 
@@ -901,27 +931,21 @@ function startMuaalem() {
   window.__iqMuaalem = muaalem;
   muaalem.wake();
 }
-// عدّاد استيقاظ الخادم: ينام بعد دقائق بلا قراءة، ويحتاج نحو نصف دقيقة ليصحو
+// مؤشر صغير أسفل صندوق الأخطاء يمتلئ حتى يجهز فحص الحروف (الخادم ينام بعد دقائق بلا قراءة)
 let wakeTimer = 0, keepTimer = 0;
 function watchWake() {
   if (!muaalem?.enabled) return;
   muaalem.wake();
-  const el = $('wake'), text = el.querySelector('.wake-text'), bar = el.querySelector('.wake-bar i');
+  const box = $('err-box');
   clearInterval(wakeTimer); clearInterval(keepTimer);
   keepTimer = setInterval(() => { if (listening) muaalem.keepAlive(); }, 120000);
   wakeTimer = setInterval(() => {
     const pct = muaalem.wakePct;
-    if (pct !== null) {
-      el.hidden = false; el.classList.remove('done');
-      text.textContent = `انتظر قليلاً… يستيقظ المعلم القرآني ${ar(pct)}٪`;
-      bar.style.width = pct + '%';
-    } else if (!el.hidden && !el.classList.contains('done')) {
-      if (muaalem.ready) {
-        el.classList.add('done');
-        text.textContent = 'المعلم القرآني جاهز ✓ تابع القراءة';
-        bar.style.width = '100%';
-        setTimeout(() => { el.hidden = true; el.classList.remove('done'); }, 2200);
-      } else el.hidden = true; // تعذر إيقاظه: يبقى الموقع يعمل بالمتتبع وحده
+    box.classList.toggle('loading', pct !== null);
+    if (pct !== null) box.style.setProperty('--load', pct + '%');
+    else if (box.style.getPropertyValue('--load')) {
+      box.style.removeProperty('--load');
+      if (muaalem.ready) { box.classList.add('loaded'); setTimeout(() => box.classList.remove('loaded'), 1200); }
     }
   }, 250);
 }
@@ -1114,7 +1138,7 @@ function stopListening() {
   listening = false;
   liveBeat(false);
   muaalem?.stop();
-  clearInterval(wakeTimer); clearInterval(keepTimer); $('wake').hidden = true;
+  clearInterval(wakeTimer); clearInterval(keepTimer); $('err-box').classList.remove('loading');
   clearInterval(evTimer);
   if (tMic) {
     const m = tMic, sess = tSession; tMic = null; tSession = null;
@@ -1236,7 +1260,8 @@ function phonemesToArabic(p) {
 function paintErrorCount() {
   const n = wrong.size;
   $('errors-btn').querySelector('span').textContent = n ? 'الأخطاء ' + ar(n) : 'الأخطاء';
-  $('errors-btn').classList.toggle('off', !markErrors);
+  $('err-box').classList.toggle('off', !markErrors);
+  $('errors-power').setAttribute('aria-pressed', String(markErrors));
 }
 
 // وصف الخطأ: نوعه، والصواب وما سُمع
@@ -1300,12 +1325,10 @@ function setMarkErrors(on) {
   paintErrorCount();
   display(stateMsg());
 }
-// زر «الأخطاء»: إظهارها وإخفاؤها (يبهت حين تكون مخفية)
+// زر التشغيل في صندوق الأخطاء: إظهارها وإخفاؤها (يبهت الصندوق حين تكون مخفية)
+$('errors-power').addEventListener('click', () => setMarkErrors(!markErrors));
+// كلمة «الأخطاء»: جدول الأخطاء
 $('errors-btn').addEventListener('click', () => {
-  setMarkErrors(!markErrors);
-  status(markErrors ? 'الأخطاء ظاهرة بالأحمر' : 'الأخطاء مخفية — اضغط «الأخطاء» لإظهارها');
-});
-$('errors-list-btn').addEventListener('click', () => {
   paintCheckLog();
   $('errors-color').checked = markErrors;
   renderErrorList();

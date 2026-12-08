@@ -26,7 +26,7 @@ image = (
         "python -c \"from huggingface_hub import snapshot_download; "
         "snapshot_download('obadx/muaalem-model-v3_2', local_dir='/model')\""
     )
-    .env({"MUAALEM_MODEL": "/model", "HF_HUB_OFFLINE": "1", "TORCH_THREADS": "4", "OMP_NUM_THREADS": "4"})
+    .env({"MUAALEM_MODEL": "/model", "HF_HUB_OFFLINE": "1", "TORCH_THREADS": "8", "OMP_NUM_THREADS": "8"})
     .add_local_file(HERE / "core.py", "/root/core.py")
     .add_local_file(HERE / "app.py", "/root/app.py")
 )
@@ -35,7 +35,7 @@ app = modal.App("iquraan-muaalem", image=image)
 
 
 @app.function(
-    cpu=2.0,              # 2 physical cores (4 vCPU)
+    cpu=4.0,              # 4 physical cores (8 vCPU): an ayah is checked in about half the time
     memory=6144,          # the model takes ~2.5 GB
     timeout=180,
     scaledown_window=240,  # stay warm 4 minutes after the last ayah, then sleep (no cost while asleep)

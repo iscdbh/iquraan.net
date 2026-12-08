@@ -1,0 +1,11 @@
+# The engine (model, runtime, reference) and fonts never change at the same address:
+# the browser keeps them after the first visit and does not ask again.
+/tilawa/*
+  Cache-Control: public, max-age=31536000, immutable
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+/js/vendor/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=2592000
+# Quran text and word data: kept for a day, then refreshed quietly in the background
+/data/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=2592000

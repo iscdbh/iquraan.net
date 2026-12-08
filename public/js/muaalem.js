@@ -4,7 +4,7 @@ import { graphemes } from './mushaf.js';
 
 const RATE = 16000;
 const KEEP = 150 * RATE;        // نحتفظ بآخر دقيقتين ونصف من الصوت
-const MAX_RUN = 24000;          // أطول مقطع نرسله (مللي ثانية): الآية الطويلة تُقسم
+const MAX_RUN = 16000;          // أطول مقطع نرسله (مللي ثانية): الآية الطويلة تُقسم فتأتي نتيجتها أبكر
 const PAD_START = 700, PAD_END = 450; // زيادة قبل الآية آمنة: الخادم يتجاهل ما يسبقها
 
 // ترميز µ-law (٨ بت): نصف حجم الصوت دون أن يتأثر السماع
@@ -81,6 +81,10 @@ export class Muaalem {
     this.waking = null;
     this.wakeT0 = 0;
     this.timer = 0;
+    this.level = -90;         // مستوى الكلام الأخير (ديسيبل) لمعرفة السكتة
+    this.quietFrom = 0;       // بداية السكتة الحالية بزمن الصوت (0 = يتكلم)
+    this.marks = null;        // (رقم الآية) ← آخر كلمة فيها خطأ ظاهر، لإعادة فحصها حين يعيدها القارئ
+    if (this.enabled) setInterval(() => this.checkPause(), 250);
   }
 
   get enabled() { return !!this.url; }
@@ -123,7 +127,26 @@ export class Muaalem {
     fetch(this.url + '/', { cache: 'no-store' }).then((r) => { if (r.ok) this.lastUse = performance.now(); }).catch(() => {});
   }
 
-  audio(samples) { this.ring.push(samples); }
+  audio(samples) {
+    this.ring.push(samples);
+    let e = 0;
+    for (let k = 0; k < samples.length; k++) e += samples[k] * samples[k];
+    const db = 10 * Math.log10(e / Math.max(1, samples.length) + 1e-10);
+    this.level = Math.max(db, this.level - 0.02 * samples.length / 160); // يهبط ببطء
+    if (db < Math.min(this.level - 18, -32)) { if (!this.quietFrom) this.quietFrom = this.nowMs - samples.length / 16; }
+    else this.quietFrom = 0;
+  }
+
+  // انتهى القارئ من الآية وسكت: نرسلها فوراً بدل انتظار أول الآية التالية
+  checkPause() {
+    const r = this.run;
+    if (!r || !this.quietFrom || this.nowMs - this.quietFrom < 650) return;
+    const V = this.quran.verses[r.v], lastLock = this.lockT.get(r.to);
+    if (r.to < V.last - 1 || lastLock === undefined || this.quietFrom < lastLock - 2500) return;
+    r.to = V.last;
+    r.endAt = this.quietFrom;
+    this.close(250);
+  }
 
   // جلسة جديدة للمتتبع: أزمنته تبدأ من الصفر، وصوتنا متصل بما قبله
   beginSession() { this.base = this.nowMs; }
@@ -176,7 +199,7 @@ export class Muaalem {
   }
   stop() { clearTimeout(this.timer); this.close(0); }
 
-  close(delay = 1400) {
+  close(delay = 700) {
     const r = this.run;
     this.run = null;
     if (!r) return;
@@ -205,7 +228,7 @@ export class Muaalem {
     if (t0 === undefined) t0 = fresh(lk.get(from - 1)) ?? (lk.get(from) ?? atT) - 2500;
     const late = lk.get(r.to) ?? atT;  // آخر كلمة: لا يُقبل لها زمن أقدم من تثبيتها بكثير
     const after = (x) => (x !== undefined && x >= late - 4000 ? x : undefined);
-    let t1 = after(tm.get(r.to)?.e) ?? after(tm.get(r.to + 1)?.s) ?? after(lk.get(r.to + 1)) ?? late + 1500;
+    let t1 = r.endAt ?? after(tm.get(r.to)?.e) ?? after(tm.get(r.to + 1)?.s) ?? after(lk.get(r.to + 1)) ?? late + 1500;
     t0 = Math.max(0, t0 - PAD_START, this.nowMs - this.keep / 16);
     t1 = Math.min(t1 + PAD_END, this.nowMs);
     return { from, t0, t1 };

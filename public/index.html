@@ -47,10 +47,13 @@
     <button id="live-btn" class="live" type="button" aria-label="اسم المجلس، اضغط لتغييره"><span class="dot"></span><span id="live-name"></span></button>
     <div class="tools">
       <span id="cast-wrap" class="chip cast-chip" hidden><google-cast-launcher></google-cast-launcher></span>
-      <button id="errors-btn" class="chip" type="button" aria-label="إظهار الأخطاء أو إخفاؤها"><i class="err-dot"></i><span>الأخطاء</span></button>
-      <button id="errors-list-btn" class="chip icon" type="button" aria-label="قائمة الأخطاء">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
-      </button>
+      <div id="err-box" class="err-box">
+        <button id="errors-power" class="err-power" type="button" aria-label="إظهار الأخطاء أو إخفاؤها" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8M7.1 6.3a7.5 7.5 0 1 0 9.8 0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+        </button>
+        <button id="errors-btn" class="err-label" type="button" aria-label="قائمة الأخطاء"><span>الأخطاء</span></button>
+        <i class="err-load" aria-hidden="true"></i>
+      </div>
       <button id="tv-btn" class="chip" type="button" aria-label="عرض على شاشة المجلس">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v11H3zM8 20h8M12 16v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>الشاشة</span>
       </button>
@@ -78,7 +81,6 @@
   <p class="credits"><a href="https://tilawa.dev" target="_blank" rel="noopener">Tilawa</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>) · <a href="https://tanzil.net" target="_blank" rel="noopener">Tanzil</a></p>
 
   <footer class="controls">
-    <p id="wake" class="wake" hidden aria-live="polite"><span class="wake-text"></span><span class="wake-bar"><i></i></span></p>
     <p id="heard" class="heard"></p>
     <p id="status" class="status">اضغط زر الميكروفون، ثم ابدأ التلاوة من أي موضع في القرآن</p>
     <button id="mic" class="mic" aria-label="بدء الاستماع">

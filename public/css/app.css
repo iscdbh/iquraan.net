@@ -97,9 +97,22 @@ body {
 .chip svg { width: 16px; height: 16px; }
 .chip.on { background: var(--green); color: #fff; border-color: var(--green); }
 .err-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--red); }
-#errors-btn.off { color: var(--muted); opacity: .55; filter: grayscale(1); }
-#errors-btn.off .err-dot { background: #b9b2a4; }
-.chip.icon { padding: 6px 8px; }
+/* صندوق الأخطاء: زر تشغيل يُظهرها ويخفيها، وكلمة «الأخطاء» تفتح جدولها */
+.err-box {
+  position: relative; display: inline-flex; align-items: stretch; overflow: hidden;
+  border: 1px solid rgba(192, 57, 43, .45); border-radius: 999px; background: var(--page);
+  font-size: 15px; font-weight: 600;
+}
+.err-box button { font: inherit; border: 0; background: none; cursor: pointer; color: var(--ink); }
+.err-power { display: grid; place-items: center; padding: 0 8px 0 4px; margin-inline-start: 4px; color: var(--red) !important; }
+.err-power svg { width: 22px; height: 22px; }
+.err-label { padding: 8px 4px 8px 14px; border-inline-start: 1px solid rgba(192, 57, 43, .25) !important; }
+.err-box.off { border-color: var(--line); opacity: .55; filter: grayscale(1); }
+.err-box.off .err-power { color: var(--muted) !important; }
+/* يمتلئ أسفل الصندوق حتى يجهز فحص الحروف */
+.err-load { position: absolute; inset-inline-start: 0; bottom: 0; height: 3px; width: var(--load, 0); background: var(--green); opacity: 0; transition: width .3s, opacity .4s; }
+.err-box.loading .err-load { opacity: 1; }
+.err-box.loaded .err-load { opacity: 1; width: 100%; }
 /* اسم المجلس (زر لتغييره) */
 button.live { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; font-size: 16px; color: inherit; cursor: pointer; text-align: start; }
 /* المجالس التي تقرأ الآن */
@@ -281,18 +294,7 @@ dialog.pick { width: min(94vw, 460px); }
 }
 .controls > * { pointer-events: auto; }
 .status { margin: 0; color: var(--muted); font-size: 14px; text-align: center; min-height: 1.4em; }
-/* انتظار استيقاظ «المعلم القرآني» */
-.wake {
-  margin: 0 0 2px; display: flex; flex-direction: column; align-items: center; gap: 6px;
-  font-size: 14px; color: var(--brown); text-align: center;
-  padding: 7px 16px 9px; border-radius: 14px;
-  background: rgba(252, 245, 229, .97); border: 1px solid rgba(162, 116, 47, .45);
-  box-shadow: 0 6px 18px rgba(70, 45, 10, .10);
-}
-.wake[hidden] { display: none; }
-.wake-bar { width: min(220px, 60vw); height: 4px; border-radius: 2px; background: rgba(162, 116, 47, .18); overflow: hidden; }
-.wake-bar i { display: block; height: 100%; width: 0; background: var(--green); transition: width .3s; }
-.wake.done { color: var(--green); }
+
 .mic {
   width: 60px; height: 60px; border-radius: 50%; border: 0; cursor: pointer;
   background: var(--green); color: #fff;
