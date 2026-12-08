@@ -1,5 +1,5 @@
 import { Quran, tokenize, stripOpenings } from './quran.js';
-import { renderMushafPage, markCurrent, ar, connectRoom, Curl, curlReduced, zoomOn, letterIndex, paintLetter } from './mushaf.js';
+import { renderMushafPage, markCurrent, ar, connectRoom, Turn, zoomOn, letterIndex, paintLetter } from './mushaf.js';
 import { CAST_APP_ID, CAST_NS, CHECK_URL } from './config.js';
 import { PronChecker, WordAssembler } from './pron-check.js';
 import { Muaalem, letterToGrapheme, phonText } from './muaalem.js';
@@ -220,72 +220,75 @@ function checkSkipped(upTo) {
   if (upTo > checkedUpTo) checkedUpTo = upTo;
 }
 
-/* ===== الانتقال بين الصفحات: تقليب ثلاثي الأبعاد، ثم تقريب على موضع القراءة ===== */
-/* ===== قلب الصفحات ===== */
+/* ===== قلب الصفحات مثل المجلة ===== */
 const stage = () => $('flip-stage');
-let zAway = 100000, zLand = 200000, landing = 0, landTarget = 0, flipSeq = 0;
-const turning = () => stage().classList.contains('on');
-const target = () => landing ? landTarget : shownPage;
+const turns = new Set();                 // أوراق تنقلب الآن
+let goal = 0, plan = [], planFor = 0, running = false, zoomAfter = false;
+const turning = () => turns.size > 0;
+const target = () => goal || shownPage;
 
-// نسخة من الصفحة المعروضة الآن، في موضعها على الشاشة
-function snapshot() {
+// الجزء الظاهر من الصفحة على الشاشة (تحت الشريط العلوي)
+function pageBox() {
+  const r = $('sheet').getBoundingClientRect();
+  const bar = $('screen-read').querySelector('.topbar').getBoundingClientRect().bottom;
+  // أسفل الجزء الظاهر: فوق أزرار الميكروفون، حتى تظهر زاوية الورقة من أول لحظة
+  const c = document.querySelector('.controls').getBoundingClientRect();
+  const low = c.height ? c.top + 26 : innerHeight;
+  const top = Math.max(r.top, bar, 0), bottom = Math.min(r.bottom, innerHeight, low);
+  return { x: r.left, y: top, w: r.width, h: Math.max(40, bottom - top), sheetTop: r.top };
+}
+// نسخة من الصفحة المعروضة الآن
+function copySheet() {
   const sh = $('sheet').cloneNode(true);
   sh.removeAttribute('id');
   const ci = sh.querySelector('input');
   if (ci) ci.value = $('page-no').value;
   sh.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
-  sh.querySelectorAll('.cur, .arrive').forEach((e) => e.classList.remove('cur', 'arrive'));
-  return { el: sh, off: $('sheet').getBoundingClientRect().top };
-}
-// صفحة حقيقية من المصحف كما ستظهر في أعلى الشاشة
-function pageClone(p) {
-  const sh = document.createElement('div');
-  sh.className = 'sheet ' + (p % 2 ? 'odd' : 'even');
-  const v = quran.verses[quran.pageVerses[p][0]];
-  sh.innerHTML = '<header class="page-head"><span class="head-btn"></span><span class="head-btn"></span></header><article class="mushaf-page"></article><footer class="page-foot"><span class="page-medal"><span class="page-input"></span></span></footer>';
-  const [hs, hj] = sh.querySelectorAll('.head-btn');
-  hs.textContent = quran.surahName(v.s);
-  hj.textContent = 'الجزء ' + ar(v.juz);
-  sh.querySelector('.page-input').textContent = ar(p);
-  renderMushafPage(sh.querySelector('article'), quran, p, markErrors ? wrong : null);
-  return { el: sh, off: $('sheet').getBoundingClientRect().top + scrollY };
+  sh.querySelectorAll('.arrive, .copying').forEach((e) => e.classList.remove('arrive', 'copying'));
+  return sh;
 }
 function showAtTop(p) { renderPage(p); window.scrollTo(0, 0); }
 
-// للأمام: الصفحات تُرفع من اليسار وتنقلب، والصفحة الجديدة تحتها
-function turnAway(to, pages) {
-  const leaves = [snapshot(), ...pages.map(pageClone)];
-  showAtTop(to);
-  const n = leaves.length, dur = n === 1 ? 720 : 560, gap = n === 1 ? 0 : 120;
-  return Promise.all(leaves.map((l, k) => {
-    const c = new Curl(stage(), l.el, l.off, zAway--);
-    return c.animate(0, 1, dur, k * gap).then(() => c.remove());
-  }));
+// ورقة واحدة: من الصفحة المعروضة إلى p (التالية أو السابقة). الصفحة الجديدة تُعرض حية تحت الورقة فوراً
+function makeTurn(p, corner = 'bottom') {
+  const away = p > shownPage, b = pageBox();
+  const old = copySheet(), oldTop = b.sheetTop - b.y;
+  showAtTop(p);
+  let ghost = old.cloneNode(true), ghostTop = oldTop;
+  if (!away) { ghost = copySheet(); ghostTop = $('sheet').getBoundingClientRect().top - b.y; }
+  const t = new Turn(stage(), b, { old, oldTop, ghost, ghostTop, mode: away ? 'away' : 'land', corner });
+  turns.add(t);
+  return t;
 }
-// للخلف: الصفحات السابقة تعود من اليمين وتستقر فوق الصفحة
-function turnLand(to, pages) {
-  const leaves = [...pages, to].map(pageClone);
-  const n = leaves.length, dur = n === 1 ? 720 : 560, gap = n === 1 ? 0 : 120;
-  landing++; landTarget = to;
-  const cs = leaves.map((l) => { const c = new Curl(stage(), l.el, l.off, zLand++); c.set(1); return c; });
-  return Promise.all(cs.map((c, k) => c.animate(1, 0, dur, k * gap))).then(() => {
-    landing--;
-    showAtTop(to);
-    cs.forEach((c) => c.remove());
-  });
+function endTurn(t) { t.remove(); turns.delete(t); }
+
+// الطريق إلى صفحة بعيدة: صفحتان حقيقيتان في الطريق ثم صفحة الوصول؛ والقريبة صفحة صفحة
+function legs(from, to) {
+  const dist = Math.abs(to - from), dir = Math.sign(to - from);
+  if (dist <= 3) return Array.from({ length: dist }, (_, k) => from + dir * (k + 1));
+  return [from + Math.round((to - from) / 3), from + Math.round((2 * (to - from)) / 3), to];
+}
+async function runTurns() {
+  running = true;
+  while (goal && goal !== shownPage) {
+    if (planFor !== goal || !plan.length) { plan = legs(shownPage, goal); planFor = goal; }
+    const p = plan.shift();
+    const t = makeTurn(p, 'bottom');
+    await t.animate(0, 1, plan.length ? 300 : 520);
+    endTurn(t);
+  }
+  running = false; goal = 0; plan = [];
+  if (zoomAfter) { zoomAfter = false; arrive(); } else highlight();
 }
 
 function goPage(p, zoom = false) {
   p = Math.max(1, Math.min(604, p));
-  const from = target();
-  if (p === from) { if (!landing) { highlight(); if (zoom) arrive(); } return; }
-  const seq = ++flipSeq;
-  const done = () => { if (zoom && seq === flipSeq) arrive(); else if (seq === flipSeq) highlight(); };
-  if (curlReduced()) { showAtTop(p); done(); return; }
-  // البحث البعيد: صفحات حقيقية موزعة بين الموضعين (حتى ٥ أوراق)
-  const dist = Math.abs(p - from), n = Math.min(dist - 1, 5), mid = [];
-  for (let k = 1; k <= n; k++) mid.push(from + Math.round((k * (p - from)) / (n + 1)));
-  (p > from ? turnAway(p, mid) : turnLand(p, mid)).then(done);
+  if (zoom) zoomAfter = true;
+  if (!running && p === shownPage) { if (!drag?.turn) { highlight(); if (zoomAfter) { zoomAfter = false; arrive(); } } return; }
+  goal = p;
+  if (running) { for (const t of turns) t.hurry(); return; }  // ضغطات متتالية: نسرّع الورقة الحالية ونكمل
+  if (drag?.turn) return;                                        // ينتظر حتى يرفع القارئ إصبعه
+  runTurns();
 }
 
 // وصول إلى موضع القراءة بعد البحث: نُظهر الكلمة ثم نقرّب عليها ونبتعد
@@ -313,8 +316,8 @@ function moveTo(i) {
   // وصل القارئ لآخر كلمة في الصفحة: نقلبها فوراً ليرى بداية الصفحة التالية ويواصل
   if (i === pageLastWord(p) && p < 604 && !far) { autoAdvanced = p; p += 1; }
   display({ t: 'pos', i, p, majlis: getProfile()?.majlis || '' });
-  if (p !== shownPage || far) goPage(p, far);
-  else highlight();
+  if (p !== target() || far) goPage(p, far);
+  else if (!turning()) highlight();
 }
 
 function turnPage(p) {
@@ -324,11 +327,10 @@ function turnPage(p) {
 }
 
 // الضغط على يسار الصفحة يقلبها للتالية، ويمينها للسابقة، والضغط المتكرر يقلّب عدة صفحات.
-// ويمكن سحب الصفحة بالإصبع فتنطوي معه كورقة حقيقية.
+// ويمكن سحب الصفحة بالإصبع فتنطوي معه كورقة حقيقية (خط الطي يتبع الإصبع).
 let drag = null;
-const W = () => innerWidth;
 $('sheet').addEventListener('pointerdown', (e) => {
-  if (e.button > 0 || e.target.closest('button, input, a, .page-head, .page-medal')) return;
+  if (e.button > 0 || drag || e.target.closest('button, input, a, .page-head, .page-medal')) return;
   drag = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, mode: null, word: e.target.closest('#page .w.wrong') };
   // ضغطة مطولة على آية: تُظلَّل، وتُنسخ حين يرفع إصبعه
   const vEl = e.target.closest('#page .w[data-i], #page .ayah-no[data-v]');
@@ -371,22 +373,15 @@ function toast(t) {
 }
 // القائمة التي تظهر بالضغط المطول (أندرويد والكمبيوتر) لا نريدها على المصحف
 $('sheet').addEventListener('contextmenu', (e) => { if (e.target.closest('#page')) e.preventDefault(); });
-function startDrag(mode) {
-  const corner = drag.y > innerHeight / 2 ? 'bottom' : 'top';
-  if (mode === 'away') {
-    if (target() >= 604 || landing) return false;
-    drag.from = shownPage; drag.scroll = scrollY;
-    const snap = snapshot();
-    showAtTop(shownPage + 1);
-    drag.curl = new Curl(stage(), snap.el, snap.off, zAway--, corner);
-  } else {
-    if (target() <= 1 || landing) return false;
-    drag.to = target() - 1;
-    const c = pageClone(drag.to);
-    drag.curl = new Curl(stage(), c.el, c.off, zLand++, corner);
-    drag.curl.set(1);
-  }
-  drag.mode = mode;
+function startDrag(dir) {
+  const p = shownPage + dir;
+  if (p < 1 || p > 604) return false;
+  if (running) { drag.mode = 'queued'; drag.dir = dir; return true; }   // ورقة تنقلب الآن: نقلب التالية عند رفع الإصبع
+  const b = pageBox();
+  drag.from = shownPage; drag.scroll = scrollY; drag.dir = dir;
+  drag.turn = makeTurn(p, drag.y > b.y + b.h / 2 ? 'bottom' : 'top');
+  drag.w = b.w;
+  drag.mode = 'turn';
   return true;
 }
 addEventListener('pointermove', (e) => {
@@ -395,23 +390,27 @@ addEventListener('pointermove', (e) => {
   if (drag.copyV !== undefined) return;                                 // ضغطة مطولة: لا نقلب الصفحة
   if (Math.hypot(dx, dy) > 10) clearTimeout(drag.hold);
   if (!drag.mode) {
-    if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.3) { if (!startDrag(dx > 0 ? 'away' : 'land')) { drag = null; return; } }
+    if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.3) { if (!startDrag(dx > 0 ? 1 : -1)) { drag = null; return; } }
     else { if (Math.abs(dy) > 14) drag = null; return; }
   }
-  const f = Math.max(0, Math.min(1, Math.abs(dx) / (W() * 0.8)));
-  drag.p = drag.mode === 'away' ? (dx > 0 ? f : 0) : (dx < 0 ? 1 - f : 1);
-  drag.curl.set(drag.p);
+  if (drag.mode !== 'turn') return;
+  // السحب لليمين يقلب للتالية، ولليسار يعيد السابقة؛ خط الطي يتبع الإصبع
+  const along = drag.dir > 0 ? dx : -dx;
+  drag.p = Math.max(0, Math.min(1, along / (drag.w * 0.9)));
+  drag.turn.setT(drag.p);
 }, { passive: true });
-function endDrag(e, cancelled) {
+async function endDrag(e, cancelled) {
   if (!drag || (e && e.pointerId !== drag.id)) return;
-  const d = drag; drag = null;
+  const d = drag;
   clearTimeout(d.hold);
   if (d.copyV !== undefined) {
+    drag = null;
     markAyah(d.copyV, false);
     if (!cancelled && e) copyAyah(d.copyV);
     return;
   }
   if (!d.mode) {
+    drag = null;
     // ضغطة: يسار الصفحة للتالية، ويمينها للسابقة
     if (cancelled || !e) return;
     const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y), quick = performance.now() - d.t < 450;
@@ -419,26 +418,18 @@ function endDrag(e, cancelled) {
     const wasOpen = hideWordPop();
     if (d.word) { showWordPop(+d.word.dataset.i, d.word); return; } // كلمة خاطئة: نعرض خطأها
     if (wasOpen) return;                                            // ضغطة لإغلاق النافذة فقط
-    turnPage(target() + (e.clientX < W() / 2 ? 1 : -1));
+    turnPage(target() + (e.clientX < innerWidth / 2 ? 1 : -1));
     return;
   }
-  const fast = performance.now() - d.t < 300;
-  if (d.mode === 'away') {
-    const ok = !cancelled && (d.p > 0.3 || (fast && d.p > 0.05));
-    d.curl.animate(d.p, ok ? 1 : 0, 380).then(() => {
-      d.curl.remove();
-      if (!ok) { renderPage(d.from); window.scrollTo(0, d.scroll); }
-      else display({ t: 'page', p: shownPage, majlis: getProfile()?.majlis || '' });
-    });
-  } else {
-    const ok = !cancelled && (d.p < 0.7 || (fast && d.p < 0.95));
-    landing++; landTarget = d.to;
-    d.curl.animate(d.p, ok ? 0 : 1, 380).then(() => {
-      landing--;
-      if (ok) { showAtTop(d.to); display({ t: 'page', p: d.to, majlis: getProfile()?.majlis || '' }); }
-      d.curl.remove();
-    });
-  }
+  if (d.mode === 'queued') { drag = null; if (!cancelled) turnPage(target() + d.dir); return; }
+  const fast = performance.now() - d.t < 300, p = d.p || 0;
+  const ok = !cancelled && (p > 0.25 || (fast && p > 0.03));
+  await d.turn.animate(p, ok ? 1 : 0, Math.max(160, 420 * (ok ? 1 - p : p)));
+  endTurn(d.turn);
+  drag = null;
+  if (!ok) { renderPage(d.from); window.scrollTo(0, d.scroll); }
+  else display({ t: 'page', p: shownPage, majlis: getProfile()?.majlis || '' });
+  if (goal && goal !== shownPage) runTurns(); else { goal = 0; highlight(); }
 }
 addEventListener('pointerup', (e) => endDrag(e, false));
 addEventListener('pointercancel', (e) => endDrag(e, true));

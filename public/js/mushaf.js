@@ -42,84 +42,123 @@ export function renderMushafPage(el, quran, p, wrong = null) {
 
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/* ===== قلب الصفحة كورقة حقيقية (Page curl) =====
-   الصفحة تنطوي على خط طيّ: الجزء المقلوب ينعكس فوقها ويظهر ظهر الورقة، وتحتها الصفحة الجديدة.
-   الكعب على يمين الصفحة (مصحف عربي): التالية تُرفع من اليسار وتذهب لليمين، والسابقة تعود من اليمين. */
+/* ===== قلب الصفحة مثل المجلات =====
+   على هندسة مكتبة StPageFlip (رخصة MIT، Nodlik) التي تستخدمها مجلة أضواء: الورقة تنطوي على خط طيّ
+   فينعكس الجزء المقلوب ويظهر ظهر الورقة، وتحتها الصفحة الأخرى، مع ظلّين: ظل الورقة المرفوعة على ما تحتها،
+   وظل الانحناء على ظهرها. الكعب على يمين الصفحة (مصحف عربي): التالية تُرفع من اليسار وتنقلب إلى اليمين،
+   والسابقة تعود من اليمين وتستقر فوق الصفحة.
+   القص بحاويات مُدارة لا بـ clip-path، فكل ما يتغير في كل إطار تحويلات وشفافية فقط: لا يُعاد رسم النص،
+   فتبقى الحركة ناعمة حتى ومحرك التعرف يعمل. */
+const box = (cls, parent) => { const d = document.createElement('div'); d.className = cls; if (parent) parent.appendChild(d); return d; };
+const mat = (a, b, c, d, e, f) => `matrix(${a.toFixed(5)},${b.toFixed(5)},${c.toFixed(5)},${d.toFixed(5)},${e.toFixed(2)},${f.toFixed(2)})`;
+const limitTo = (c, r, p) => { const dx = p[0] - c[0], dy = p[1] - c[1], l = Math.hypot(dx, dy); return l <= r ? p : [c[0] + dx * r / l, c[1] + dy * r / l]; };
 
-function clipRect(W, H, M, n, positive) {
-  const pts = [[0, 0], [W, 0], [W, H], [0, H]];
-  const f = (q) => ((q[0] - M[0]) * n[0] + (q[1] - M[1]) * n[1]) * (positive ? 1 : -1);
-  const out = [];
-  for (let i = 0; i < 4; i++) {
-    const A = pts[i], B = pts[(i + 1) % 4], fa = f(A), fb = f(B);
-    if (fa >= 0) out.push(A);
-    if ((fa >= 0) !== (fb >= 0)) { const t = fa / (fa - fb); out.push([A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t]); }
-  }
-  return out;
-}
-const poly = (pts) => pts.length < 3 ? 'polygon(0 0,0 0,0 0)' : 'polygon(' + pts.map((q) => `${q[0].toFixed(1)}px ${q[1].toFixed(1)}px`).join(',') + ')';
-
-// ورقة واحدة تنقلب: content صفحة كاملة توضع في موضعها (offsetY من أعلى الشاشة)
-export class Curl {
-  constructor(stage, content, offsetY, z, corner = 'bottom') {
-    this.stage = stage;
-    const W = this.W = stage.clientWidth, H = this.H = stage.clientHeight;
-    this.C = [0, corner === 'bottom' ? H : 0];
-    this.k = corner === 'bottom' ? -1 : 1;
-    const box = (cls) => { const d = document.createElement('div'); d.className = cls; return d; };
-    this.root = box('curl'); this.root.style.zIndex = z;
-    this.top = box('curl-top');
-    content.style.position = 'absolute'; content.style.left = '0'; content.style.right = '0'; content.style.top = offsetY + 'px';
-    this.top.appendChild(content);
-    this.cast = box('curl-cast'); this.castStrip = box('curl-strip cast');
-    this.cast.appendChild(this.castStrip);
-    this.flapWrap = box('curl-flapwrap');
-    this.flap = box('curl-flap');
-    const ghost = content.cloneNode(true);
-    ghost.classList.add('curl-ghost');
-    this.flap.appendChild(ghost);
-    this.flapStrip = box('curl-strip shine');
-    this.flap.appendChild(this.flapStrip);
-    this.flapWrap.appendChild(this.flap);
-    this.root.append(this.top, this.cast, this.flapWrap);
-    stage.appendChild(this.root);
+export class Turn {
+  // stage: طبقة ثابتة فوق الشاشة. rect: موضع الصفحة الظاهر على الشاشة {x, y, w, h}
+  // mode 'away': الصفحة الحالية تُرفع وتنقلب فتظهر التالية تحتها. 'land': السابقة تعود وتستقر فوقها.
+  // old: نسخة من الصفحة الحالية (oldTop موضعها داخل الإطار)، ghost: نسخة من الورقة المقلوبة لظهرها
+  constructor(stage, rect, { old, oldTop = 0, ghost = null, ghostTop = 0, mode = 'away', corner = 'bottom', z = 1 }) {
+    const W = this.W = rect.w, H = this.H = rect.h;
+    this.mode = mode;
+    this.cy = corner === 'top' ? 0 : H;
+    this.k = corner === 'top' ? 1 : -1;               // الزاوية ترتفع قليلاً أثناء القلب ثم تستقر
+    this.lift = Math.min(H * 0.1, W * 0.22);
+    this.big = Math.ceil(4 * Math.max(W, H));
+    this.rate = 1; this.t = 0;
+    const R = this.root = box('turn');
+    R.style.cssText = `left:${rect.x}px;top:${rect.y}px;width:${W}px;height:${H}px;z-index:${z};--big:${this.big}px`;
+    const page = (el, top, parent, cls) => {
+      const p = box(cls, parent);
+      p.style.width = W + 'px'; p.style.height = H + 'px';
+      if (el) { el.style.position = 'absolute'; el.style.left = '0'; el.style.top = top + 'px'; el.style.width = W + 'px'; el.style.margin = '0'; p.appendChild(el); }
+      return p;
+    };
+    // الصفحة الحالية: يظهر منها ما لم يُقلب بعد (أو ما لم تغطّه السابقة)
+    this.cutO = box('turn-cut', R);
+    this.uncutO = page(old, oldTop, this.cutO, 'turn-uncut turn-page');
+    // ظل الورقة المرفوعة على ما تحتها
+    this.outer = box('turn-shadow outer', R);
+    // ظهر الورقة المقلوبة: الصفحة نفسها منعكسة على خط الطي، يظهر نصها باهتاً معكوساً كورق حقيقي
+    this.flap = box('turn-flap', R);
+    this.cutF = box('turn-cut', this.flap);
+    this.paper = page(ghost, ghostTop, box('turn-uncut', this.cutF), 'turn-paper');
+    this.uncutF = this.paper.parentElement;
+    this.uncutF.style.width = W + 'px'; this.uncutF.style.height = H + 'px';
+    if (ghost) ghost.classList.add('turn-ghost');
+    this.inner = box('turn-shadow inner', this.paper);
+    stage.appendChild(R);
     stage.classList.add('on');
-    this.diag = Math.hypot(W, H);
+    this.stage = stage;
+    this.setT(0);
   }
-  // t: 0 الصفحة مسطحة، 1 انقلبت كلياً
-  set(t) {
-    const { W, H, C, k } = this;
-    const a = Math.PI * Math.max(0, Math.min(1, t));
-    const P = [W - W * Math.cos(a), C[1] + k * W * 0.2 * Math.sin(a)];
-    const d = [P[0] - C[0], P[1] - C[1]], L = Math.hypot(d[0], d[1]);
-    if (L < 0.5) { this.top.style.clipPath = 'none'; this.flapWrap.style.display = 'none'; this.cast.style.display = 'none'; return; }
-    this.flapWrap.style.display = ''; this.cast.style.display = '';
-    const n = [d[0] / L, d[1] / L], M = [(C[0] + P[0]) / 2, (C[1] + P[1]) / 2];
-    const keep = clipRect(W, H, M, n, true), fold = clipRect(W, H, M, n, false);
-    this.top.style.clipPath = poly(keep);
-    this.cast.style.clipPath = poly(fold);
-    this.flap.style.clipPath = poly(fold);
+  // t: تقدم القلب من 0 إلى 1 (في 'away': 0 الصفحة مسطحة و1 انقلبت كلياً؛ في 'land': 0 السابقة بعيدة و1 استقرت)
+  setT(t) {
+    this.t = t = Math.max(0, Math.min(1, t));
+    const u = this.mode === 'away' ? t : 1 - t;       // موضع الزاوية: 0 عند طرف الصفحة، 1 عند الكعب وما بعده
+    this.set(2 * this.W * u, this.cy + this.k * this.lift * Math.sin(Math.PI * u));
+  }
+  // الزاوية المقلوبة في الموضع (px, py) داخل الصفحة
+  set(px, py) {
+    const { W, H, cy } = this;
+    const C = [0, cy];
+    // الورقة مثبتة في الكعب: لا تبتعد زاويتها عنه أكثر من عرضها (كما في StPageFlip)
+    let P = limitTo([W, cy], W, [px, py]);
+    let g = this.fold(C, P);
+    if (g) {
+      const o = [0, H - cy], s = 2 * ((o[0] - g.M[0]) * g.n[0] + (o[1] - g.M[1]) * g.n[1]);
+      if (o[0] - s * g.n[0] >= W) { P = limitTo([W, H - cy], Math.hypot(W, H), P); g = this.fold(C, P); }
+    }
+    if (!g) return this.flat();
+    const { n, M } = g, big = this.big;
+    const spine = n, corner = [-n[0], -n[1]];
+    // حاوية قص حدّها خط الطي وتمتد نحو جهة a، ومعكوسها لإرجاع المحتوى لمكانه
+    const cut = (a) => {
+      const b = [-a[1], a[0]], t = [M[0] - (big / 2) * b[0], M[1] - (big / 2) * b[1]];
+      return [mat(a[0], a[1], b[0], b[1], t[0], t[1]), mat(a[0], b[0], a[1], b[1], -(a[0] * t[0] + a[1] * t[1]), -(b[0] * t[0] + b[1] * t[1]))];
+    };
+    const [co, uo] = cut(this.mode === 'away' ? spine : corner);
+    this.cutO.style.display = '';
+    this.cutO.style.transform = co; this.uncutO.style.transform = uo;
     const mn = M[0] * n[0] + M[1] * n[1];
-    this.flapWrap.style.transform = `matrix(${1 - 2 * n[0] * n[0]},${-2 * n[0] * n[1]},${-2 * n[0] * n[1]},${1 - 2 * n[1] * n[1]},${2 * mn * n[0]},${2 * mn * n[1]})`;
-    // شرائط الظل واللمعة: تبدأ من خط الطي وتمتد نحو الزاوية المقلوبة
-    const ang = Math.atan2(-n[1], -n[0]) * 180 / Math.PI;
-    const place = (el, w) => { el.style.width = w + 'px'; el.style.height = 2 * this.diag + 'px'; el.style.transform = `translate(${M[0]}px,${M[1]}px) rotate(${ang}deg) translate(0,-${this.diag}px)`; };
-    place(this.castStrip, Math.min(70, L * 0.35) + 4);
-    place(this.flapStrip, L / 2 + 2);
-    this.castStrip.style.opacity = String(Math.min(1, Math.sin(a) * 1.4));
+    this.flap.style.display = '';
+    this.flap.style.transform = mat(1 - 2 * n[0] * n[0], -2 * n[0] * n[1], -2 * n[0] * n[1], 1 - 2 * n[1] * n[1], 2 * mn * n[0], 2 * mn * n[1]);
+    const [cf, uf] = cut(corner);
+    this.cutF.style.transform = cf; this.uncutF.style.transform = uf;
+    // الظلال: تتسع مع تقدم القلب وتخفت قرب نهايته (نفس نسب StPageFlip، أقصى شدة .45)
+    const prog = Math.max(0, Math.min(1, P[0] / (2 * W)));
+    const sw = 0.75 * W * prog, op = (1 - prog) * 0.45;
+    // الظل الخارجي على جهة الزاوية (على ما تحت الورقة)، والداخلي على ظهرها عند خط الطي
+    this.outer.style.transform = cf + ` scale(${(sw / 100).toFixed(4)},1)`;
+    this.outer.style.opacity = op.toFixed(3);
+    this.inner.style.transform = cf + ` scale(${(sw * 0.75 / 100).toFixed(4)},1)`;
+    this.inner.style.opacity = Math.min(1, op * 1.6).toFixed(3);
   }
+  fold(C, P) {
+    const d = [P[0] - C[0], P[1] - C[1]], L = Math.hypot(d[0], d[1]);
+    if (L < 1) return null;
+    return { n: [d[0] / L, d[1] / L], M: [(C[0] + P[0]) / 2, (C[1] + P[1]) / 2] };
+  }
+  // لا طيّ: الصفحة الحالية كاملة ('away')، أو مغطاة كلياً بالسابقة ('land')
+  flat() {
+    this.flap.style.display = 'none';
+    this.outer.style.opacity = '0';
+    if (this.mode === 'away') { this.cutO.style.display = ''; this.cutO.style.transform = 'none'; this.uncutO.style.transform = 'none'; }
+    else this.cutO.style.display = 'none';
+  }
+  // تسريع الحركة الجارية (ضغطات متتالية)
+  hurry() { this.rate = 2.2; }
   // الحركة تتقدم إطاراً بإطار: إن انشغل الجهاز (محرك التعرف يعمل أثناء التلاوة) تتباطأ الحركة
   // بدل أن تقفز للنهاية، فلا يحدث قلب صامت للصفحة
-  animate(from, to, dur, delay = 0) {
+  animate(from, to, dur) {
     return new Promise((res) => {
-      let last = 0, t = -delay;
-      this.set(from);
-      const ease = (x) => x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+      let last = 0, t = 0;
+      this.setT(from);
+      const ease = (x) => 1 - Math.pow(1 - x, 2.6);   // تبدأ فوراً وتستقر بهدوء (لا تأخير عند الضغط)
       const step = (now) => {
-        if (last) t += Math.min(now - last, 34);
+        if (last) t += Math.min(now - last, 34) * this.rate;
         last = now;
         const x = Math.max(0, Math.min(1, t / dur));
-        this.set(from + (to - from) * ease(x));
+        this.setT(from + (to - from) * ease(x));
         if (x < 1) this.raf = requestAnimationFrame(step); else res();
       };
       this.raf = requestAnimationFrame(step);
@@ -128,11 +167,9 @@ export class Curl {
   remove() {
     cancelAnimationFrame(this.raf);
     this.root.remove();
-    if (!this.stage.querySelector('.curl')) this.stage.classList.remove('on');
+    if (!this.stage.querySelector('.turn')) this.stage.classList.remove('on');
   }
 }
-// قلب الصفحة يظهر دائماً، حتى مع خيار «تقليل الحركة» في الآيفون، لأنه جزء أساسي من تجربة المصحف
-export const curlReduced = () => false;
 
 export function fitPage() {}
 export function clearFit() {}
