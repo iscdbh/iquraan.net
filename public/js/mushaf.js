@@ -10,6 +10,7 @@ export function renderMushafPage(el, quran, p, wrong = null) {
     if (v.a === 1) {
       const h = document.createElement('span');
       h.className = 'surah-head';
+      h.dataset.v = vi;
       const t = document.createElement('span');
       t.textContent = 'سورة ' + quran.surahName(v.s);
       h.appendChild(t);

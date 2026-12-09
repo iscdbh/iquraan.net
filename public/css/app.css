@@ -151,10 +151,13 @@ button.live { border: 0; background: none; padding: 0; font: inherit; font-weigh
 .sheet.odd::before { left: 0; background: linear-gradient(to right, rgba(120, 90, 40, .10), rgba(120, 90, 40, 0)); }
 .sheet.even::before { right: 0; background: linear-gradient(to left, rgba(120, 90, 40, .10), rgba(120, 90, 40, 0)); }
 
+/* رأس الصفحة ثابت تحت الشريط العلوي أثناء النزول في الصفحة */
 .page-head {
+  position: sticky; top: var(--bar-h, 50px); z-index: 3;
   display: flex; justify-content: space-between; align-items: center;
-  padding: 8px 22px 2px;
+  padding: 8px 22px 2px; background: var(--mushaf);
 }
+.page-head::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 12px; pointer-events: none; background: linear-gradient(var(--mushaf), rgba(252, 245, 229, 0)); }
 .head-btn {
   display: inline-flex; align-items: center; gap: 8px;
   font-family: 'Amiri', serif; font-weight: 700; font-size: 21px; color: var(--brown);
@@ -253,7 +256,9 @@ body.hifz .w.seen { animation: hifz-in .35s ease-out; }
 .ayah-no.checked { filter: drop-shadow(0 0 5px rgba(25, 110, 80, .7)); transition: filter .4s; }
 
 /* رقم الصفحة في إطار مزخرف أسفل الطرف الخارجي */
-.page-foot { display: flex; justify-content: flex-start; padding: 12px 18px 0; }
+/* رقم الصفحة ثابت فوق أزرار الميكروفون */
+.page-foot { position: sticky; bottom: var(--ctl-h, 90px); z-index: 3; display: flex; justify-content: flex-start; padding: 4px 18px 2px; background: var(--mushaf); }
+.page-foot::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 12px; pointer-events: none; background: linear-gradient(to top, var(--mushaf), rgba(252, 245, 229, 0)); }
 .sheet.even .page-foot { justify-content: flex-end; }
 .page-medal {
   position: relative; display: grid; place-items: center;
@@ -381,6 +386,7 @@ dialog::backdrop { background: rgba(29, 43, 39, .45); }
 .present-exit { display: none; }
 body.present .tools, body.present.listening .controls, body.present .page-foot, body.present .heard { display: none; }
 body.present .head-btn .chev { display: none; }
+body.present .page-head { top: 0; }
 body.present .topbar { position: static; padding: 6px 2vw; font-size: clamp(14px, 3.2vh, 26px); }
 body.present .live { font-size: inherit; }
 body.present .mushaf-wrap { padding: 1vh 2vw; }
@@ -426,7 +432,9 @@ body.wide .sheet {
 body.wide .mushaf-page { font-size: var(--fit-font, 34px); line-height: 2.05; padding: 0 3%; }
 body.wide .page-head { padding: 6px 4% 0; }
 body.wide .head-btn { font-size: clamp(18px, 2.6vh, 30px); }
-body.wide .page-foot { padding: 4px 4% 0; }
+body.wide .page-foot { padding: 4px 4% 0; position: relative; bottom: auto; }
+/* الشاشة العريضة تعرض الصفحة كاملة بلا نزول، فالرأس والتذييل في مكانهما الطبيعي */
+body.wide .page-head { position: relative; top: auto; }
 body.wide .controls { background: linear-gradient(to top, #efe5cc 70%, rgba(239, 229, 204, 0)); }
 body.wide.present .mushaf-wrap { padding: 0; }
 body.wide.present .mushaf-page { padding: 0 3%; }

@@ -154,17 +154,55 @@ let fitTimer = 0;
 addEventListener('resize', () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => { fitWide(); highlight(); }, 120); });
 document.fonts?.ready.then(() => { fitWide(); });
 
-// اسم السورة والجزء في رأس الصفحة: سورة الكلمة الحالية إن كانت في الصفحة، وإلا أول آية فيها
+// اسم السورة والجزء في رأس الصفحة الثابت: أثناء التلاوة سورة الكلمة التي وصل إليها القارئ،
+// وإلا سورة النص الظاهر أعلى الشاشة (يتغير حين تتجاوز بداية السورة التالية أعلى الصفحة)
+function headVerse() {
+  if (listening && current >= 0 && quran.words[current].page === shownPage) return quran.words[current].v;
+  let vi = quran.pageVerses[shownPage][0];
+  const heads = $('page').querySelectorAll('.surah-head');
+  if (heads.length) {
+    const [top, bottom] = readMargins();
+    // خط التبديل ينزل كلما اقترب القارئ من آخر الصفحة، حتى تظهر سورة آخر الصفحة عند الوصول إليها
+    const max = document.documentElement.scrollHeight - innerHeight;
+    const prog = max > 20 ? Math.min(1, scrollY / max) : 0;
+    const line = top + (0.35 + 0.4 * prog) * Math.max(100, innerHeight - top - bottom);
+    for (const h of heads) if (h.getBoundingClientRect().top < line) vi = +h.dataset.v;
+  }
+  return vi;
+}
 function paintHead() {
-  const v = current >= 0 && quran.words[current].page === shownPage
-    ? quran.verses[quran.words[current].v]
-    : quran.verses[quran.pageVerses[shownPage][0]];
-  $('meta-surah').textContent = quran.surahName(v.s);
-  $('meta-juz').textContent = 'الجزء ' + ar(v.juz);
+  const v = quran.verses[headVerse()];
+  const name = quran.surahName(v.s), juz = 'الجزء ' + ar(v.juz);
+  if ($('meta-surah').textContent !== name) $('meta-surah').textContent = name;
+  if ($('meta-juz').textContent !== juz) $('meta-juz').textContent = juz;
+}
+// المساحة المغطاة أعلى الشاشة وأسفلها (الشريط العلوي ورأس الصفحة، والتذييل وأزرار الميكروفون)
+function readMargins() {
+  const vis = (el) => (el && getComputedStyle(el).display !== 'none' ? el.offsetHeight : 0);
+  return [
+    vis($('screen-read').querySelector('.topbar')) + vis($('sheet').querySelector('.page-head')) + 10,
+    vis(document.querySelector('.controls')) + vis($('sheet').querySelector('.page-foot')) + 16,
+  ];
+}
+// الرأس والتذييل ثابتان: نعرف ارتفاع الشريط العلوي وأزرار الميكروفون ليستقرا تحتهما وفوقها
+{
+  const root = document.documentElement.style, bar = $('screen-read').querySelector('.topbar'), ctl = document.querySelector('.controls');
+  const size = () => {
+    root.setProperty('--bar-h', (getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight : 0) + 'px');
+    root.setProperty('--ctl-h', Math.max(0, ctl.offsetHeight - 14) + 'px');
+  };
+  new ResizeObserver(size).observe(bar);
+  new ResizeObserver(size).observe(ctl);
+  size();
+  let headRaf = 0;
+  addEventListener('scroll', () => {
+    if (headRaf || !$('screen-read').classList.contains('active')) return;
+    headRaf = requestAnimationFrame(() => { headRaf = 0; paintHead(); });
+  }, { passive: true });
 }
 
 function highlight() {
-  markCurrent($('page'), current, !turning(), [$('screen-read').querySelector('.topbar').offsetHeight + 10, document.querySelector('.controls').offsetHeight + 24]);
+  markCurrent($('page'), current, !turning(), readMargins());
   paintHead();
 }
 
@@ -245,6 +283,16 @@ function copySheet() {
   if (ci) ci.value = $('page-no').value;
   sh.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
   sh.querySelectorAll('.arrive, .copying').forEach((e) => e.classList.remove('arrive', 'copying'));
+  // الرأس والتذييل ثابتان على الشاشة: نضعهما في النسخة حيث يظهران الآن
+  for (const sel of ['.page-head', '.page-foot']) {
+    const live = $('sheet').querySelector(sel), copy = sh.querySelector(sel);
+    if (!live || !copy || getComputedStyle(live).display === 'none') continue;
+    const a = live.getBoundingClientRect().top;
+    live.style.position = 'static';
+    const b = live.getBoundingClientRect().top;
+    live.style.position = '';
+    copy.style.position = 'relative'; copy.style.top = (a - b) + 'px'; copy.style.zIndex = '3';
+  }
   return sh;
 }
 function showAtTop(p) { renderPage(p); window.scrollTo(0, 0); }
@@ -297,7 +345,8 @@ function arrive() {
   const el = document.querySelector('#page .w.cur');
   if (!el) return;
   const r = el.getBoundingClientRect();
-  if (r.top < 90 || r.bottom > innerHeight - 150) window.scrollTo(0, Math.max(0, scrollY + r.top - innerHeight * 0.35));
+  const [mt, mb] = readMargins();
+  if (r.top < mt || r.bottom > innerHeight - mb) window.scrollTo(0, Math.max(0, scrollY + r.top - innerHeight * 0.35));
   setTimeout(() => zoomOn($('sheet'), el), 40);
 }
 
