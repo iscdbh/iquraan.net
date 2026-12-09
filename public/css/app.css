@@ -133,13 +133,20 @@ button.live { border: 0; background: none; padding: 0; font: inherit; font-weigh
 /* ===== المصحف: صفحة كاملة بعرض الشاشة مثل صفحات المصحف ===== */
 :root { --mushaf: #fcf5e5; --brown: #a2742f; --ink2: #14110c; }
 #screen-read.active { background: var(--mushaf); }
-.mushaf-wrap { flex: 1; padding: 0; }
+/* شاشة التلاوة لا تتحرك كلها: الرأس ورقم الصفحة ثابتان في مكانهما، والآيات وحدها تنزل داخل الصفحة بينهما */
+#screen-read.active { height: 100vh; height: 100dvh; overflow: hidden; }
+.mushaf-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 0 calc(var(--ctl-reserve, 118px) + env(safe-area-inset-bottom)); }
 .sheet {
-  position: relative; min-height: 100%;
+  position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column;
   background: var(--mushaf);
-  padding: 4px 0 calc(130px + env(safe-area-inset-bottom));
+  padding: 4px 0 0;
   touch-action: pan-y; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
 }
+.page-scroll {
+  flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch; touch-action: pan-y; scrollbar-width: none; padding-bottom: 10px;
+}
+.page-scroll::-webkit-scrollbar { display: none; }
 /* حافة أوراق المصحف على الطرف الخارجي: يمين للصفحة الفردية ويسار للزوجية */
 .sheet::after {
   content: ''; position: absolute; top: 0; bottom: 0; width: 9px; pointer-events: none;
@@ -151,9 +158,8 @@ button.live { border: 0; background: none; padding: 0; font: inherit; font-weigh
 .sheet.odd::before { left: 0; background: linear-gradient(to right, rgba(120, 90, 40, .10), rgba(120, 90, 40, 0)); }
 .sheet.even::before { right: 0; background: linear-gradient(to left, rgba(120, 90, 40, .10), rgba(120, 90, 40, 0)); }
 
-/* رأس الصفحة ثابت تحت الشريط العلوي أثناء النزول في الصفحة */
 .page-head {
-  position: sticky; top: var(--bar-h, 50px); z-index: 3;
+  position: relative; z-index: 3; flex: none;
   display: flex; justify-content: space-between; align-items: center;
   padding: 8px 22px 2px; background: var(--mushaf);
 }
@@ -256,10 +262,9 @@ body.hifz .w.seen { animation: hifz-in .35s ease-out; }
 .ayah-no.checked { filter: drop-shadow(0 0 5px rgba(25, 110, 80, .7)); transition: filter .4s; }
 
 /* رقم الصفحة في إطار مزخرف أسفل الطرف الخارجي */
-/* رقم الصفحة ثابت فوق أزرار الميكروفون */
-.page-foot { position: sticky; bottom: var(--ctl-h, 90px); z-index: 3; display: flex; justify-content: flex-start; padding: 4px 18px 2px; background: var(--mushaf); }
+/* رقم الصفحة دائماً في منتصف أسفل الصفحة */
+.page-foot { position: relative; z-index: 3; flex: none; display: flex; justify-content: center; padding: 4px 18px 2px; background: var(--mushaf); }
 .page-foot::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 12px; pointer-events: none; background: linear-gradient(to top, var(--mushaf), rgba(252, 245, 229, 0)); }
-.sheet.even .page-foot { justify-content: flex-end; }
 .page-medal {
   position: relative; display: grid; place-items: center;
   width: 118px; height: 44px; cursor: text;
@@ -281,7 +286,7 @@ body.hifz .w.seen { animation: hifz-in .35s ease-out; }
 .turn-cut { width: var(--big); height: var(--big); overflow: hidden; will-change: transform; }
 .turn-uncut { will-change: transform; }
 .turn-page { overflow: hidden; background: var(--mushaf); }
-.turn-page > .sheet, .turn-paper > .sheet { min-height: 100%; box-shadow: none; }
+.turn-page > .sheet, .turn-paper > .sheet { box-shadow: none; }
 .turn-flap { width: 100%; height: 100%; will-change: transform; }
 /* ظهر الورقة: ورق أغمق قليلاً يظهر عليه نص الصفحة باهتاً معكوساً */
 .turn-paper { overflow: hidden; background: linear-gradient(100deg, #f1e3c3, #f7ecd4 55%, #efe0bf); }
@@ -373,7 +378,7 @@ dialog::backdrop { background: rgba(29, 43, 39, .45); }
 }
 .overlay[hidden] { display: none; }
 
-.heard { margin: 0; font-size: 12px; color: var(--muted); opacity: .8; text-align: center; max-width: 680px; min-height: 1em; }
+.heard { margin: 0; font-size: 12px; color: var(--muted); opacity: .8; text-align: center; max-width: min(680px, 92vw); min-height: 1em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ===== نافذة التلفاز ===== */
 .steps { margin: 0 0 12px; padding-inline-start: 18px; line-height: 1.8; font-size: 15px; }
@@ -386,7 +391,7 @@ dialog::backdrop { background: rgba(29, 43, 39, .45); }
 .present-exit { display: none; }
 body.present .tools, body.present.listening .controls, body.present .page-foot, body.present .heard { display: none; }
 body.present .head-btn .chev { display: none; }
-body.present .page-head { top: 0; }
+body.present.listening .mushaf-wrap { padding-bottom: 0; }
 body.present .topbar { position: static; padding: 6px 2vw; font-size: clamp(14px, 3.2vh, 26px); }
 body.present .live { font-size: inherit; }
 body.present .mushaf-wrap { padding: 1vh 2vw; }
@@ -423,7 +428,7 @@ body.present .credits { display: none; }
 /* ===== الشاشات العريضة: الكمبيوتر والتلفاز ===== */
 body.wide #screen-read.active { background: #efe5cc; }
 body.wide .topbar { background: rgba(239, 229, 204, .94); }
-body.wide .mushaf-wrap { padding: 4px 0 0; }
+body.wide .mushaf-wrap { padding-top: 4px; }
 body.wide .sheet {
   width: var(--sheet-w, 680px); max-width: calc(100vw - 40px); min-height: 0; margin: 0 auto;
   padding: 2px 10px 6px; border-radius: 4px;
@@ -432,9 +437,7 @@ body.wide .sheet {
 body.wide .mushaf-page { font-size: var(--fit-font, 34px); line-height: 2.05; padding: 0 3%; }
 body.wide .page-head { padding: 6px 4% 0; }
 body.wide .head-btn { font-size: clamp(18px, 2.6vh, 30px); }
-body.wide .page-foot { padding: 4px 4% 0; position: relative; bottom: auto; }
-/* الشاشة العريضة تعرض الصفحة كاملة بلا نزول، فالرأس والتذييل في مكانهما الطبيعي */
-body.wide .page-head { position: relative; top: auto; }
+body.wide .page-foot { padding: 4px 4% 0; }
 body.wide .controls { background: linear-gradient(to top, #efe5cc 70%, rgba(239, 229, 204, 0)); }
 body.wide.present .mushaf-wrap { padding: 0; }
 body.wide.present .mushaf-page { padding: 0 3%; }

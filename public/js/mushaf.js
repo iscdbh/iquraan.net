@@ -191,7 +191,7 @@ export function zoomOn(sheet, el) {
 }
 
 // إبراز الكلمة الحالية داخل الصفحة المعروضة
-export function markCurrent(root, i, scroll = true, margins = [70, 140]) {
+export function markCurrent(root, i, scroll = true, margins = [70, 140], box = null) {
   const old = root.querySelector('.w.cur');
   if (old) old.classList.remove('cur');
   if (i < 0) return;
@@ -200,6 +200,12 @@ export function markCurrent(root, i, scroll = true, margins = [70, 140]) {
   el.classList.add('cur');
   if (scroll) {
     const r = el.getBoundingClientRect();
+    // الآيات تنزل داخل الصفحة نفسها (رأسها ورقمها ثابتان)
+    if (box) {
+      const b = box.getBoundingClientRect();
+      if (r.top < b.top + 4 || r.bottom > b.bottom - 4) box.scrollTo({ left: 0, top: Math.max(0, box.scrollTop + r.top - b.top + r.height / 2 - b.height / 2), behavior: 'smooth' });
+      return;
+    }
     // تمرير عمودي فقط (scrollIntoView قد يزيح الصفحة أفقياً على الآيفون فيُقص النص)
     if (r.top < margins[0] || r.bottom > innerHeight - margins[1]) window.scrollTo({ left: 0, top: Math.max(0, scrollY + r.top + r.height / 2 - innerHeight / 2), behavior: 'smooth' });
   }
