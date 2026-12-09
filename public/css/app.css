@@ -163,7 +163,7 @@ button.live { border: 0; background: none; padding: 0; font: inherit; font-weigh
   display: flex; justify-content: space-between; align-items: center;
   padding: 8px 22px 2px; background: var(--mushaf);
 }
-.page-head::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 12px; pointer-events: none; background: linear-gradient(var(--mushaf), rgba(252, 245, 229, 0)); }
+.page-head::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 5px; pointer-events: none; background: linear-gradient(var(--mushaf), rgba(252, 245, 229, 0)); }
 .head-btn {
   display: inline-flex; align-items: center; gap: 8px;
   font-family: 'Amiri', serif; font-weight: 700; font-size: 21px; color: var(--brown);
@@ -264,7 +264,7 @@ body.hifz .w.seen { animation: hifz-in .35s ease-out; }
 /* رقم الصفحة في إطار مزخرف أسفل الطرف الخارجي */
 /* رقم الصفحة دائماً في منتصف أسفل الصفحة */
 .page-foot { position: relative; z-index: 3; flex: none; display: flex; justify-content: center; padding: 4px 18px 2px; background: var(--mushaf); }
-.page-foot::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 12px; pointer-events: none; background: linear-gradient(to top, var(--mushaf), rgba(252, 245, 229, 0)); }
+.page-foot::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 8px; pointer-events: none; background: linear-gradient(to top, var(--mushaf), rgba(252, 245, 229, 0)); }
 .page-medal {
   position: relative; display: grid; place-items: center;
   width: 118px; height: 44px; cursor: text;
@@ -450,3 +450,6 @@ body.wide.present .sheet { padding-bottom: 10px; }
 .w .bad, .err-word .bad { color: var(--red); }
 
 .err-word.has-letter { color: var(--ink); }
+
+/* مسافة فوق أول سطر في الصفحة حتى لا تُقص علامات الوقف المرتفعة تحت الرأس (تختلف ارتفاعاتها بين المتصفحات) */
+body .sheet .page-scroll > .mushaf-page { padding-top: .5em; }
