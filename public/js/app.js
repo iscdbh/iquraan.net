@@ -1,5 +1,5 @@
 import { Quran, tokenize, stripOpenings } from './quran.js';
-import { renderMushafPage, markCurrent, ar, connectRoom, Turn, zoomOn, letterIndex, paintLetter } from './mushaf.js';
+import { renderMushafPage, markCurrent, ar, connectRoom, Turn, zoomOn, letterIndex, paintLetter, fillWord } from './mushaf.js';
 import { CAST_APP_ID, CAST_NS, CHECK_URL } from './config.js';
 import { PronChecker, WordAssembler } from './pron-check.js';
 import { Muaalem, letterToGrapheme, phonText } from './muaalem.js';
@@ -204,7 +204,7 @@ function setWrong(i, on, info) {
 // الكلمة الخاطئة: الحرف المخطئ وحده بالأحمر إن عرفناه، وإلا الكلمة كلها
 function paintWrong(el, i) {
   const on = wrong.has(i) && markErrors, li = errorInfo.get(i)?.li ?? -1;
-  if (el.classList.contains('has-letter')) { el.textContent = quran.words[i].text; el.classList.remove('has-letter'); }
+  if (el.classList.contains('has-letter')) { fillWord(el, quran.words[i].text); el.classList.remove('has-letter'); }
   el.classList.toggle('wrong', on);
   if (on && li >= 0) paintLetter(el, quran.words[i].text, li);
 }
@@ -1385,7 +1385,7 @@ function showWordPop(i, el) {
   const w = quran.words[i];
   const pw = pop.querySelector('.pw');
   pw.textContent = w.text; pw.classList.remove('has-letter');
-  if (info.li >= 0) paintLetter(pw, w.text, info.li);
+  if (info.li >= 0) paintLetter(pw, w.text, info.li, true);
   pop.querySelector('.pt').textContent = errorText(info);
   const note = noteFor(i);
   pop.querySelector('.pn').textContent = note; pop.querySelector('.pn').hidden = !note;

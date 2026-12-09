@@ -1,6 +1,6 @@
 // تطبيق الاستقبال على الكروم كاست: يعرض الصفحة والكلمة الحالية فقط (بلا صوت)
 import { Quran } from './quran.js';
-import { renderMushafPage, markCurrent, ar, paintLetter } from './mushaf.js';
+import { renderMushafPage, markCurrent, ar, paintLetter, fillWord } from './mushaf.js';
 import { CAST_NS } from './config.js';
 
 const $ = (id) => document.getElementById(id);
@@ -11,7 +11,7 @@ const wrongSet = new Map(); // موضع الكلمة ← رقم الحرف ال�
 function paintTvWord(i) {
   const el = document.querySelector(`#tv-mushaf .w[data-i="${i}"]`);
   if (!el) return;
-  if (el.classList.contains('has-letter')) { el.textContent = quran.words[i].text; el.classList.remove('has-letter'); }
+  if (el.classList.contains('has-letter')) { fillWord(el, quran.words[i].text); el.classList.remove('has-letter'); }
   el.classList.toggle('wrong', wrongSet.has(i));
   const li = wrongSet.get(i);
   if (li !== undefined && li >= 0) paintLetter(el, quran.words[i].text, li);

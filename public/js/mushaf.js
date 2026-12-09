@@ -26,7 +26,7 @@ export function renderMushafPage(el, quran, p, wrong = null) {
       const w = document.createElement('span');
       w.className = wrong && wrong.has(i) ? 'w wrong' : 'w';
       w.dataset.i = i;
-      w.textContent = quran.words[i].text;
+      fillWord(w, quran.words[i].text);
       frag.appendChild(w);
       frag.appendChild(document.createTextNode(' '));
     }
@@ -263,10 +263,34 @@ export function letterIndex(text, phon, k) {
   if (idx < 0) { for (let x = k; x >= 0 && idx < 0; x--) idx = map[x]; }
   return idx;
 }
+/* علامات الوقف (صلى، قلى، ج، م، لا، ∴، س) مرسومة في الخط عالية جداً (فوق السطر بمرة وثلث تقريباً)
+   فتبدو بين السطرين ولا يُعرف لأي سطر هي. نفصلها في عنصر صغير وننزلها قليلاً فوق آخر الكلمة.
+   الإزاحة من خط الكتابة نفسه، فتكون واحدة في كل المتصفحات. */
+const WAQF_END = /[\u06D6-\u06DC]+$/;
+export function splitWaqf(text) {
+  const m = text.match(WAQF_END);
+  return m && m[0].length < text.length ? [text.slice(0, -m[0].length), m[0]] : [text, ''];
+}
+function addWaqf(el, mark) {
+  if (!mark) return;
+  const s = document.createElement('span');
+  s.className = 'waqf';
+  // فاصل غير مرئي (WORD JOINER) يفصل العلامة عن الحرف الأخير حتى يمكن تحريكها وحدها، ولا يؤثر في اتصال الحروف
+  s.textContent = '\u2060' + mark;
+  el.append(s);
+}
+export function fillWord(el, text) {
+  const [base, mark] = splitWaqf(text);
+  el.textContent = base;
+  addWaqf(el, mark);
+}
+
 // يعيد بناء الكلمة مع إبراز حرف واحد بالأحمر (مع وصلات ZWJ حتى لا ينقطع اتصال الحروف)
-export function paintLetter(el, text, idx) {
+// inline=true: علامة الوقف تبقى ملتصقة بالكلمة (نافذة الخطأ)
+export function paintLetter(el, full, idx, inline = false) {
+  const [text, mark] = inline ? [full, ''] : splitWaqf(full);
   const g = graphemes(text);
-  if (idx < 0 || idx >= g.length) { el.textContent = text; return; }
+  if (idx < 0 || idx >= g.length) { if (inline) el.textContent = full; else fillWord(el, full); return; }
   const ZWJ = '‍';
   el.textContent = '';
   const before = g.slice(0, idx).join(''), mid = g[idx], after = g.slice(idx + 1).join('');
@@ -276,5 +300,6 @@ export function paintLetter(el, text, idx) {
   b.textContent = (before ? ZWJ : '') + mid + (after ? ZWJ : '');
   el.append(b);
   if (after) el.append(ZWJ + after);
+  addWaqf(el, mark);
   el.classList.add('has-letter');
 }
